@@ -9,7 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Update
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -128,7 +129,11 @@ private fun UpdateToolbarButton(state: UpdateState, onClick: () -> Unit) {
                         )
                     }
                     Icon(
-                        imageVector = Icons.Outlined.Update,
+                        imageVector = if (state.stage == UpdateStage.DOWNLOADING) {
+                            Icons.Rounded.ArrowDownward
+                        } else {
+                            Icons.Rounded.SystemUpdate
+                        },
                         contentDescription = label,
                         tint = tint,
                         modifier = Modifier.size(if (busy) 16.dp else 24.dp)
