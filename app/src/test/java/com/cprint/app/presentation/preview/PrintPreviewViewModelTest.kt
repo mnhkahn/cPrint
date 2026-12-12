@@ -3,6 +3,8 @@ package com.cprint.app.presentation.preview
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import com.cprint.app.domain.model.PageRange
@@ -56,6 +58,13 @@ class PrintPreviewViewModelTest {
 
     @Test fun `selecting the second page updates both preview and print job`() = runTest(dispatcher) {
         val context = mock<Context>()
+        val usbManager = mock<UsbManager>()
+        val printer = mock<UsbDevice>()
+        whenever(printer.vendorId).thenReturn(0x04B8)
+        whenever(printer.productId).thenReturn(0x113A)
+        whenever(usbManager.deviceList).thenReturn(hashMapOf("printer" to printer))
+        whenever(usbManager.hasPermission(printer)).thenReturn(true)
+        whenever(context.getSystemService(Context.USB_SERVICE)).thenReturn(usbManager)
         val model = PrintPreviewViewModel(mock(), context)
         model.updatePageCount(2)
         model.goToPage(1)

@@ -159,4 +159,108 @@ class UsbTransferTest {
             verify(request).close()
         }
     }
+
+    @Test fun `queue failure disconnects stale connection`() {
+        val request = mock<UsbRequest>()
+        whenever(request.initialize(connection, endpoint)).thenReturn(true)
+        whenever(request.queue(any<ByteBuffer>())).thenReturn(false)
+        var disconnected = false
+
+        val error = assertThrows(IOException::class.java) {
+            UsbPrintTransfer(connection, endpoint, { true }, { disconnected = true }, request)
+                .send(byteArrayOf(1, 2, 3), 1, {}, {}, { fail("unexpected progress") })
+        }
+
+        assertTrue(error.message.orEmpty().contains("无法提交写入"))
+        assertTrue(disconnected)
+        verify(request).close()
+    }
+
+    @Test fun `zero byte transfer failure reopens connection and retries once`() {
+        val staleRequest = mock<UsbRequest>()
+        whenever(staleRequest.initialize(connection, endpoint)).thenReturn(true)
+        whenever(staleRequest.queue(any<ByteBuffer>())).thenReturn(false)
+
+        val freshConnection = mock<UsbDeviceConnection>()
+        val freshEndpoint = mock<UsbEndpoint>()
+        val freshRequest = mock<UsbRequest>()
+        whenever(freshRequest.initialize(freshConnection, freshEndpoint)).thenReturn(true)
+        lateinit var buffer: ByteBuffer
+        whenever(freshRequest.queue(any<ByteBuffer>())).thenAnswer {
+            buffer = it.getArgument(0)
+            true
+        }
+        whenever(freshConnection.requestWait(1000L)).thenAnswer {
+            buffer.position(buffer.limit())
+            freshRequest
+        }
+
+        var reconnectCalls = 0
+        repository.reconnectProvider = {
+            reconnectCalls++
+            for ((name, value) in listOf("currentConnection" to freshConnection, "bulkOutEndpoint" to freshEndpoint)) {
+                UsbPrintRepositoryImpl::class.java.getDeclaredField(name).apply { isAccessible = true }
+                    .set(repository, value)
+            }
+            true
+        }
+        repository.transferFactory = { conn, ep, isConn, disc ->
+            val req = if (conn === connection) staleRequest else freshRequest
+            UsbPrintTransfer(conn, ep, isConn, disc, req)
+        }
+
+        val sent = mutableListOf<Int>()
+        repository.transferWithZeroByteRecovery(
+            data = byteArrayOf(1, 2, 3, 4),
+            copies = 1,
+            checkActive = {},
+            onWaiting = {},
+            onBytesSent = sent::add
+        )
+
+        assertEquals(1, reconnectCalls)
+        assertEquals(listOf(4), sent)
+        verify(connection).close()
+        verify(staleRequest).close()
+        verify(freshRequest).close()
+    }
+
+    @Test fun `transfer failure after confirmed bytes does not reconnect or replay`() {
+        val request = mock<UsbRequest>()
+        whenever(request.initialize(connection, endpoint)).thenReturn(true)
+        lateinit var buffer: ByteBuffer
+        var queueCalls = 0
+        whenever(request.queue(any<ByteBuffer>())).thenAnswer {
+            buffer = it.getArgument(0)
+            ++queueCalls == 1
+        }
+        whenever(connection.requestWait(1000L)).thenAnswer {
+            buffer.position(2)
+            request
+        }
+
+        var reconnectCalls = 0
+        repository.reconnectProvider = {
+            reconnectCalls++
+            true
+        }
+        repository.transferFactory = { conn, ep, isConn, disc ->
+            UsbPrintTransfer(conn, ep, isConn, disc, request)
+        }
+
+        val sent = mutableListOf<Int>()
+        assertThrows(IOException::class.java) {
+            repository.transferWithZeroByteRecovery(
+                data = byteArrayOf(1, 2, 3, 4),
+                copies = 1,
+                checkActive = {},
+                onWaiting = {},
+                onBytesSent = sent::add
+            )
+        }
+
+        assertEquals(0, reconnectCalls)
+        assertEquals(listOf(2), sent)
+        verify(connection).close()
+    }
 }

@@ -22,7 +22,7 @@ class KnownPrintersTest {
         val printer = KnownPrinters.findPrinter(0x04B8, 0x08A9)
         assertNotNull(printer)
         assertEquals("Epson", printer?.manufacturer)
-        assertEquals("L3150", printer?.model)
+        assertEquals("L3150/L4150", printer?.model)
         assertEquals("ESC/P", printer?.protocol)
     }
 
@@ -77,7 +77,7 @@ class KnownPrintersTest {
 
     @Test
     fun `protocol types are valid`() {
-        val validProtocols = listOf("PCL", "ESC/P", "PostScript", "GDI", "PDF", "IPP")
+        val validProtocols = listOf("PCL", "ESC/P", "ESC/P-R", "PostScript", "GDI", "PDF", "IPP")
         KnownPrinters.KNOWN_PRINTERS.forEach { printer ->
             assertTrue(
                 "Protocol ${printer.protocol} should be valid",

@@ -116,11 +116,11 @@ class MainViewModel @Inject constructor(
         // Data is automatically refreshed through Flow
     }
 
-    fun connectPrinter(device: UsbDevice) {
+    fun connectPrinter(device: UsbDevice, forceReconnect: Boolean = false) {
         viewModelScope.launch {
             try {
-                Timber.d("MainViewModel: Connecting to printer ${device.deviceName}")
-                val result = printerRepository.connectPrinter(device)
+                Timber.d("MainViewModel: Connecting to printer ${device.deviceName} (forceReconnect=$forceReconnect)")
+                val result = printerRepository.connectPrinter(device, forceReconnect = forceReconnect)
                 if (result.isSuccess) {
                     Timber.d("MainViewModel: Printer connected successfully")
                     connectionError.value = null

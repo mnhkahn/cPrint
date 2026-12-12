@@ -28,8 +28,12 @@ internal class UsbPrintTransfer(
         val chunkSize = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) 64 * 1024 else 16 * 1024
         val buffer = ByteBuffer.allocateDirect(minOf(chunkSize, data.size))
         var pending = false
+        var invalidateConnection = false
         try {
-            check(onConnection { request.initialize(connection, endpoint) }) { "无法初始化 USB 打印写入" }
+            if (!onConnection { request.initialize(connection, endpoint) }) {
+                invalidateConnection = true
+                throw IllegalStateException("无法初始化 USB 打印写入")
+            }
             repeat(copies) {
                 var offset = 0
                 while (offset < data.size) {
@@ -40,7 +44,10 @@ internal class UsbPrintTransfer(
                     while (buffer.hasRemaining()) {
                         checkActive()
                         val start = buffer.position()
-                        if (!onConnection { request.queue(buffer) }) throw IOException("USB bulk transfer 无法提交写入")
+                        if (!onConnection { request.queue(buffer) }) {
+                            invalidateConnection = true
+                            throw IOException("USB bulk transfer 无法提交写入")
+                        }
                         pending = true
                         val started = SystemClock.elapsedRealtime()
                         while (true) {
@@ -56,12 +63,18 @@ internal class UsbPrintTransfer(
                                 // The write is still queued. Wait again without resending any bytes.
                                 continue
                             }
-                            if (completed !== request) throw IOException("USB bulk transfer 未收到写入结果")
+                            if (completed !== request) {
+                                invalidateConnection = true
+                                throw IOException("USB bulk transfer 未收到写入结果")
+                            }
                             pending = false
                             break
                         }
                         val written = buffer.position() - start
-                        if (written <= 0) throw IOException("USB bulk transfer 未写入任何数据")
+                        if (written <= 0) {
+                            invalidateConnection = true
+                            throw IOException("USB bulk transfer 未写入任何数据")
+                        }
                         offset += written
                         onWaiting(false)
                         onBytesSent(written)
@@ -78,10 +91,11 @@ internal class UsbPrintTransfer(
                         }.getOrDefault(false)
                     }
                     // Closing the connection discards any completion that could not be reaped.
-                    if (!drained) disconnect()
+                    if (!drained) invalidateConnection = true
                 }
             } finally {
                 synchronized(connection) { request.close() }
+                if (invalidateConnection) disconnect()
                 onWaiting(false)
             }
         }

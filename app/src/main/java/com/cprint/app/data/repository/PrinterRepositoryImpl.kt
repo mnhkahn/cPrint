@@ -59,23 +59,23 @@ class PrinterRepositoryImpl @Inject constructor(
         return printerDao.getPrinterById(printerId)?.toDomainModel()
     }
 
-    override suspend fun connectPrinter(device: UsbDevice): Result<Printer> =
+    override suspend fun connectPrinter(device: UsbDevice, forceReconnect: Boolean): Result<Printer> =
         withContext(Dispatchers.IO) {
             connectionMutex.withLock {
                 // Lifecycle callbacks reusing the same connection are not new attempts.
-                if (usbManager.hasPermission(device) && usbPrintRepository.isConnectedTo(device) &&
+                if (!forceReconnect && usbManager.hasPermission(device) && usbPrintRepository.isConnectedTo(device) &&
                     printerDao.getPrinterByVidPid(device.vendorId, device.productId)?.status == PrinterStatus.READY) {
-                    return@withLock connectDevice(device)
+                    return@withLock connectDevice(device, forceReconnect = false)
                 }
                 val started = System.nanoTime()
-                val result = connectDevice(device)
+                val result = connectDevice(device, forceReconnect = forceReconnect)
                 analytics.connectionResult(device.vendorId, device.productId, result.exceptionOrNull(),
                     AppAnalytics.elapsedMs(started), usbManager.hasPermission(device))
                 result
             }
         }
 
-    private suspend fun connectDevice(device: UsbDevice): Result<Printer> {
+    private suspend fun connectDevice(device: UsbDevice, forceReconnect: Boolean): Result<Printer> {
         var openedHere = false
         return try {
             val printerInfo = KnownPrinters.findPrinter(device.vendorId, device.productId)
@@ -83,10 +83,10 @@ class PrinterRepositoryImpl @Inject constructor(
 
             val existingPrinter = printerDao.getPrinterByVidPid(device.vendorId, device.productId)
             check(usbManager.hasPermission(device)) { "请先授予打印机 USB 访问权限" }
-            if (usbPrintRepository.isConnectedTo(device) && existingPrinter?.status == PrinterStatus.READY) {
+            if (!forceReconnect && usbPrintRepository.isConnectedTo(device) && existingPrinter?.status == PrinterStatus.READY) {
                 return Result.success(existingPrinter.toDomainModel())
             }
-            if (!usbPrintRepository.isConnectedTo(device)) {
+            if (forceReconnect || !usbPrintRepository.isConnectedTo(device)) {
                 val connection = checkNotNull(usbManager.openDevice(device)) { "无法打开 USB 打印机" }
                 usbPrintRepository.disconnect()
                 openedHere = true

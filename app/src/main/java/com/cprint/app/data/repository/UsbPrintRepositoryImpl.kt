@@ -73,6 +73,15 @@ class UsbPrintRepositoryImpl @Inject constructor(
 
     private val usbOutput = Mutex()
     @Volatile private var isCancelled = false
+    internal var transferFactory: (
+        connection: UsbDeviceConnection,
+        endpoint: UsbEndpoint,
+        isConnected: () -> Boolean,
+        disconnect: () -> Unit
+    ) -> UsbPrintTransfer = { conn, ep, isConn, disc ->
+        UsbPrintTransfer(conn, ep, isConn, disc)
+    }
+    internal var reconnectProvider: () -> Boolean = ::tryAutoReconnect
 
     fun isConnectedTo(device: UsbDevice): Boolean =
         currentDevice?.deviceName == device.deviceName &&
@@ -103,8 +112,8 @@ class UsbPrintRepositoryImpl @Inject constructor(
                 }
 
                 // Verify connection and endpoint
-                val printConnection = checkNotNull(connection) { "打印机连接异常" }
-                val endpoint = checkNotNull(bulkOutEndpoint) { "打印机端点未初始化" }
+                checkNotNull(connection) { "打印机连接异常" }
+                checkNotNull(bulkOutEndpoint) { "打印机端点未初始化" }
                 Timber.d("USB connection verified: device=${currentDevice?.deviceName}, endpoint=$bulkOutEndpoint")
 
                 // Prepare print data based on document type and settings
@@ -146,12 +155,7 @@ class UsbPrintRepositoryImpl @Inject constructor(
                 Log.i("UsbPrintRepo", "USB transfer started: $totalBytes bytes, $totalCopies copies")
                 val printContext = currentCoroutineContext()
                 try {
-                    UsbPrintTransfer(
-                        connection = printConnection,
-                        endpoint = endpoint,
-                        isConnected = { currentConnection === printConnection },
-                        disconnect = { disconnect(printConnection) }
-                    ).send(
+                    transferWithZeroByteRecovery(
                         data = printData,
                         copies = totalCopies,
                         checkActive = {
@@ -195,6 +199,48 @@ class UsbPrintRepositoryImpl @Inject constructor(
         }
         val error = result.exceptionOrNull()
         if (error == null) result else Result.failure(PrintPipelineException(stage, error))
+    }
+
+    internal fun transferWithZeroByteRecovery(
+        data: ByteArray,
+        copies: Int,
+        checkActive: () -> Unit,
+        onWaiting: (Boolean) -> Unit,
+        onBytesSent: (Int) -> Unit
+    ) {
+        var totalSent = 0L
+        var retried = false
+        while (true) {
+            val activeConnection = checkNotNull(currentConnection) { "打印机连接异常" }
+            val activeEndpoint = checkNotNull(bulkOutEndpoint) { "打印机端点未初始化" }
+            try {
+                transferFactory(
+                    activeConnection,
+                    activeEndpoint,
+                    { currentConnection === activeConnection },
+                    { disconnect(activeConnection) }
+                ).send(
+                    data = data,
+                    copies = copies,
+                    checkActive = checkActive,
+                    onWaiting = onWaiting,
+                    onBytesSent = { written ->
+                        totalSent += written
+                        onBytesSent(written)
+                    }
+                )
+                return
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // Only safe to reopen and retry when zero bytes have been accepted by the printer.
+                if (totalSent > 0L || retried) throw error
+                retried = true
+                Log.w("UsbPrintRepo", "Zero-byte USB write failure (${error.message}); reopening connection once")
+                disconnect(activeConnection)
+                if (!reconnectProvider()) throw error
+            }
+        }
     }
 
     private suspend fun <T> withUsbOutput(block: suspend () -> Result<T>): Result<T> {

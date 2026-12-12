@@ -116,26 +116,37 @@ data class PageRange(
         fun parse(rangeString: String): PageRange? {
             if (rangeString.isBlank()) return null
 
-            val specificPages = mutableListOf<Int>()
-            var startPage: Int? = null
-            var endPage: Int? = null
+            val parts = rangeString.split(",").map(String::trim).filter(String::isNotEmpty)
+            if (parts.isEmpty()) return null
 
-            val parts = rangeString.split(",")
-
-            for (part in parts) {
-                val trimmed = part.trim()
-                if (trimmed.contains("-")) {
-                    val range = trimmed.split("-")
-                    if (range.size == 2) {
-                        startPage = range[0].toIntOrNull()
-                        endPage = range[1].toIntOrNull()
+            if (parts.size == 1 && parts[0].contains("-")) {
+                val range = parts[0].split("-")
+                if (range.size == 2) {
+                    val start = range[0].trim().toIntOrNull()
+                    val end = range[1].trim().toIntOrNull()
+                    if (start != null || end != null) {
+                        return PageRange(startPage = start, endPage = end)
                     }
-                } else {
-                    trimmed.toIntOrNull()?.let { specificPages.add(it) }
                 }
             }
 
-            return PageRange(startPage, endPage, specificPages)
+            val specificPages = linkedSetOf<Int>()
+            for (part in parts) {
+                if (part.contains("-")) {
+                    val range = part.split("-")
+                    if (range.size == 2) {
+                        val start = range[0].trim().toIntOrNull()
+                        val end = range[1].trim().toIntOrNull()
+                        if (start != null && end != null && start <= end) {
+                            specificPages.addAll(start..end)
+                        }
+                    }
+                } else {
+                    part.toIntOrNull()?.let { specificPages.add(it) }
+                }
+            }
+
+            return if (specificPages.isNotEmpty()) PageRange(specificPages = specificPages.toList()) else null
         }
     }
 }

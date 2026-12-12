@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
                         if (granted) {
                             Timber.d("MainActivity: USB permission granted for ${it.deviceName}")
                             Toast.makeText(context, "打印机权限已授予，正在连接...", Toast.LENGTH_SHORT).show()
-                            viewModel.connectPrinter(it)
+                            viewModel.connectPrinter(it, forceReconnect = true)
                         } else {
                             analytics.usbPermissionDenied(it.vendorId, it.productId)
                             Timber.w("MainActivity: USB permission denied for ${it.deviceName}")
@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
             UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                 intent.usbDevice()?.let {
                     requestedUsbPermissions.remove(it.deviceName)
-                    autoConnectUsbPrinter(it)
+                    autoConnectUsbPrinter(it, forceReconnect = true)
                 }
             }
             Intent.ACTION_VIEW -> {
@@ -312,13 +312,14 @@ class MainActivity : ComponentActivity() {
     private fun isPrinter(device: UsbDevice): Boolean =
         UsbUtils.isPrinter(device) || KnownPrinters.findPrinter(device.vendorId, device.productId) != null
 
-    private fun autoConnectUsbPrinter(device: UsbDevice) {
+    private fun autoConnectUsbPrinter(device: UsbDevice, forceReconnect: Boolean = false) {
         if (!isPrinter(device)) return
         val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         if (usbManager.hasPermission(device)) {
             // Repository checks the actual USB connection, not persisted READY state.
-            // Repeated onResume/onNewIntent calls do not reopen the same connection.
-            viewModel.connectPrinter(device)
+            // Repeated onResume/onNewIntent calls do not reopen the same connection,
+            // while USB_DEVICE_ATTACHED forces a fresh fd in case DETACHED was suppressed.
+            viewModel.connectPrinter(device, forceReconnect = forceReconnect)
         } else if (requestedUsbPermissions.add(device.deviceName)) {
             val permissionIntent = PendingIntent.getBroadcast(
                 this,

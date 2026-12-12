@@ -59,9 +59,9 @@ class PageRangeTest {
     fun `parse mixed range and specific pages`() {
         val range = PageRange.parse("1-3,5,7-9")
         assertNotNull(range)
-        assertEquals(1, range?.startPage)
-        assertEquals(3, range?.endPage)
-        assertEquals(listOf(5, 7, 9), range?.specificPages)
+        assertNull(range?.startPage)
+        assertNull(range?.endPage)
+        assertEquals(listOf(1, 2, 3, 5, 7, 8, 9), range?.specificPages)
     }
 
     @Test

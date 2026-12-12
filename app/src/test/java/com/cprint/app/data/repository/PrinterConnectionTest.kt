@@ -111,4 +111,21 @@ class PrinterConnectionTest {
         verify(analytics, times(1)).connectionResult(eq(1208), eq(2217), isNull(), any(), eq(true))
     }
 
+    @Test fun `forceReconnect reopens USB device even when path matches cached connection`() = runBlocking<Unit> {
+        repository.connectPrinter(device)
+        val saved = argumentCaptor<PrinterEntity>()
+        verify(dao).insertPrinter(saved.capture())
+        whenever(dao.getPrinterByVidPid(1208, 2217)).thenReturn(saved.firstValue)
+        whenever(usb.isConnectedTo(device)).thenReturn(true)
+
+        val freshConnection = mock<UsbDeviceConnection>()
+        whenever(manager.openDevice(device)).thenReturn(freshConnection)
+        whenever(usb.connect(device, freshConnection)).thenReturn(true)
+
+        assertTrue(repository.connectPrinter(device, forceReconnect = true).isSuccess)
+
+        verify(manager, times(2)).openDevice(device)
+        verify(usb).connect(device, freshConnection)
+    }
+
 }

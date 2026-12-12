@@ -32,7 +32,7 @@ interface PrinterRepository {
     /**
      * Connect to a USB device
      */
-    suspend fun connectPrinter(device: UsbDevice): Result<Printer>
+    suspend fun connectPrinter(device: UsbDevice, forceReconnect: Boolean = false): Result<Printer>
 
     /**
      * Disconnect current printer
