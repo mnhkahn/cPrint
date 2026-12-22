@@ -173,10 +173,13 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         checkAndRequestPermissions()
 
-        // Headless trigger for automation: adb shell am start ... --ez drvtest true
+        // Headless trigger for automation:
+        // adb shell am start ... --ez drvtest true [--es drvfamily hplip|splix|gutenprint|escpr] [--es drvppd <file.ppd>]
         if (intent.getBooleanExtra("drvtest", false)) {
-            Timber.d("MainActivity: drvtest extra set, running driver pipeline test")
-            viewModel.runDriverPipelineTest()
+            val family = intent.getStringExtra("drvfamily")
+            val ppd = intent.getStringExtra("drvppd")
+            Timber.d("MainActivity: drvtest extra set, running driver pipeline test for ${family ?: "escpr"}")
+            viewModel.runDriverPipelineTest(family, ppd, probe = intent.getBooleanExtra("drvprobe", false))
         }
 
         setContent {

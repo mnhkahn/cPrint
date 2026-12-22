@@ -3,34 +3,31 @@ package com.cprint.app.data.repository
 import com.cprint.app.analytics.PrintPipelineException
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
+import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.pdf.PdfRenderer
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.media.ExifInterface
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import com.cprint.app.domain.model.KnownPrinters
 import com.cprint.app.domain.model.PrintJob
 import com.cprint.app.domain.model.PrintSettings
-import com.cprint.app.domain.model.KnownPrinters
 import com.cprint.app.domain.repository.PrinterDeviceStatus
 import com.cprint.app.domain.repository.UsbPrintRepository
 import com.cprint.app.domain.repository.UsbPrinterInfo
 import com.cprint.app.driver.PrintDriverEngine
 import com.cprint.app.driver.PrinterDriverRouter
+import com.cprint.app.driver.catalog.DriverCatalog
 import com.cprint.app.util.UsbUtils
-import com.cprint.app.util.NativeUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -39,11 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.PrintWriter
-import java.io.StringWriter
-import java.nio.ByteBuffer
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -73,6 +66,12 @@ class UsbPrintRepositoryImpl @Inject constructor(
 
     private val usbOutput = Mutex()
     @Volatile private var isCancelled = false
+    private val maxImagePixels = MAX_IMAGE_PIXELS
+    private val driverCatalog: DriverCatalog? by lazy {
+        runCatching { DriverCatalog.load(context) }
+            .onFailure { Timber.w(it, "Driver catalog unavailable; routing falls back to vendor heuristics") }
+            .getOrNull()
+    }
     internal var transferFactory: (
         connection: UsbDeviceConnection,
         endpoint: UsbEndpoint,
@@ -398,7 +397,7 @@ class UsbPrintRepositoryImpl @Inject constructor(
                     findEndpoints(usbInterface)
                     ieee1284DeviceId = UsbUtils.readIeee1284DeviceId(device, connection)
                     val identity = PrinterDriverRouter.parseDeviceId(ieee1284DeviceId)
-                    driverRoute = PrinterDriverRouter.route(device.vendorId, identity)
+                    driverRoute = PrinterDriverRouter.route(device.vendorId, identity, driverCatalog)
                     Timber.i(
                         "Printer identified: mfg=${identity.manufacturer}, model=${identity.model}, " +
                             "route=${driverRoute?.family}, reason=${driverRoute?.reason}"
@@ -496,12 +495,6 @@ class UsbPrintRepositoryImpl @Inject constructor(
      * Prepare print data based on document type and settings
      */
     private suspend fun preparePrintData(job: PrintJob, settings: PrintSettings): ByteArray {
-        // This is a simplified implementation
-        // In a real app, you would:
-        // 1. Load the document (PDF, image, etc.)
-        // 2. Convert to printer-specific format (PCL, ESC/P, etc.)
-        // 3. Apply settings (paper size, orientation, etc.)
-
         return when {
             job.documentType == "application/pdf" -> preparePdfData(job, settings)
             job.documentType.startsWith("image/") -> prepareImageData(job, settings)
@@ -509,352 +502,103 @@ class UsbPrintRepositoryImpl @Inject constructor(
         }
     }
 
+    private fun requireSupportedRoute(): PrinterDriverRouter.Route {
+        val route = driverRoute ?: throw IllegalStateException("尚未识别打印机驱动，请重新连接打印机")
+        if (route.family == PrinterDriverRouter.Family.UNSUPPORTED) {
+            throw IllegalStateException("暂不支持这台打印机: ${route.reason}")
+        }
+        return route
+    }
+
     /**
-     * Prepare PDF data for printing by converting to ESC/P raster commands
+     * Renders the selected PDF pages through the routed native driver.
      */
     private suspend fun preparePdfData(job: PrintJob, settings: PrintSettings): ByteArray {
         android.util.Log.d("UsbPrintRepo", "preparePdfData START for: ${job.documentName}")
         Timber.d("Preparing PDF data for: ${job.documentName}, URI: ${job.documentUri}")
-        Timber.d("Document type: ${job.documentType}, pages: ${job.totalPages}")
 
         return try {
-            // Parse page range if specified
             val pagesToPrint = settings.pageRange?.toPageIndexes(job.totalPages)
                 ?: (0 until job.totalPages).toList()
-            Timber.d("Pages to print: $pagesToPrint")
-
-            val route = driverRoute ?: throw IllegalStateException("尚未识别打印机驱动，请重新连接打印机")
-            if (route.family != PrinterDriverRouter.Family.ESCPR) {
-                throw IllegalStateException(
-                    "检测到 ${route.family} 驱动（${route.modelId ?: "未知机型"}），" +
-                        "该驱动的 PPD/argv 适配尚未完成，已阻止发送以避免空白页"
-                )
-            }
+            val route = requireSupportedRoute()
             val driverOutput = PrintDriverEngine.renderPdfForUsb(
                 context = context,
                 documentUri = job.documentUri,
                 pageIndexes = pagesToPrint,
                 settings = settings,
-                printerModel = route.modelId ?: "L3118"
+                route = route
             )
             val result = driverOutput.bytes
-            Timber.d("escpr driver prepared ${result.size} bytes for ${pagesToPrint.count()} pages; exit=${driverOutput.exitCode}")
-            // Preserve the exact driver output for diagnosis on a debug build.
-            if (com.cprint.app.BuildConfig.DEBUG) try {
-                val debugFile = java.io.File(context.getExternalFilesDir(null), "cprint_esc_data.bin")
-                debugFile.writeBytes(result)
-                android.util.Log.d("UsbPrintRepo", "escpr driver data dumped to: ${debugFile.absolutePath} (${result.size} bytes)")
-            } catch (e: Exception) {
-                android.util.Log.e("UsbPrintRepo", "Failed to dump debug file: ${e.message}")
-            }
+            Timber.d("${route.family} driver prepared ${result.size} bytes for ${pagesToPrint.count()} pages; exit=${driverOutput.exitCode}")
+            dumpDriverOutput(route, result)
             result
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             android.util.Log.e("UsbPrintRepo", "preparePdfData EXCEPTION: ${e.message}", e)
             Timber.e(e, "Failed to prepare PDF data: ${e.message}")
-            throw IllegalStateException("escpr 驱动未能生成打印数据: ${e.message}", e)
+            throw IllegalStateException("驱动未能生成打印数据: ${e.message}", e)
         }
     }
 
     /**
-     * Render a PDF page to ESC/P raster commands
+     * Decodes an image (honouring EXIF orientation) and sends it through the same
+     * driver pipeline as a one-page PDF.
      */
-    private fun renderPdfPageToEscP(
-        documentUri: String,
-        pageIndex: Int,
-        settings: PrintSettings
-    ): ByteArray {
-        val output = ByteArrayOutputStream()
-        android.util.Log.d("UsbPrintRepo", "renderPdfPageToEscP START page $pageIndex")
-        Timber.d("Starting to render PDF page $pageIndex from: $documentUri")
-
-        var pfd: ParcelFileDescriptor? = null
-        var pdfRenderer: PdfRenderer? = null
-        var page: PdfRenderer.Page? = null
-
-        try {
-            val uri = Uri.parse(documentUri)
-            android.util.Log.d("UsbPrintRepo", "Parsed URI: $uri")
-
-            android.util.Log.d("UsbPrintRepo", "Opening file descriptor...")
-            pfd = context.contentResolver.openFileDescriptor(uri, "r")
-            if (pfd == null) {
-                android.util.Log.e("UsbPrintRepo", "openFileDescriptor returned NULL!")
-                throw IllegalStateException("Cannot open document: $documentUri")
-            }
-            android.util.Log.d("UsbPrintRepo", "File descriptor opened: $pfd, fd=${pfd.fd}")
-
-            // Check if file descriptor is valid
-            try {
-                val statSize = pfd.statSize
-                android.util.Log.d("UsbPrintRepo", "File descriptor valid, size: $statSize bytes")
-                if (statSize <= 0) {
-                    android.util.Log.e("UsbPrintRepo", "File size is 0 or negative!")
-                    throw IllegalStateException("File is empty or invalid")
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("UsbPrintRepo", "Failed to stat file descriptor: ${e.message}")
-                throw IllegalStateException("Cannot read file: ${e.message}")
-            }
-
-            android.util.Log.d("UsbPrintRepo", "Creating PdfRenderer...")
-            try {
-                pdfRenderer = PdfRenderer(pfd)
-                android.util.Log.d("UsbPrintRepo", "PdfRenderer created! Page count: ${pdfRenderer.pageCount}")
-            } catch (e: Exception) {
-                android.util.Log.e("UsbPrintRepo", "PdfRenderer creation FAILED: ${e.message}")
-                android.util.Log.e("UsbPrintRepo", "Exception type: ${e.javaClass.name}")
-                throw e
-            }
-
-            if (pageIndex >= pdfRenderer.pageCount) {
-                android.util.Log.e("UsbPrintRepo", "Invalid page index: $pageIndex, total pages: ${pdfRenderer.pageCount}")
-                throw IllegalStateException("Invalid page index: $pageIndex")
-            }
-
-            android.util.Log.d("UsbPrintRepo", "Opening page $pageIndex...")
-            try {
-                page = pdfRenderer.openPage(pageIndex)
-                android.util.Log.d("UsbPrintRepo", "Page opened: ${page.width}x${page.height}")
-            } catch (e: Exception) {
-                android.util.Log.e("UsbPrintRepo", "Failed to open page: ${e.message}")
-                throw e
-            }
-
-            // Render at 360dpi-equivalent resolution for A4 width (~1488px @ 180dpi or 2976px @ 360dpi)
-            // Using 512px width for faster testing
-            val renderWidth = 512
-            val scale = renderWidth.toFloat() / page.width
-            val renderHeight = (page.height * scale).toInt()
-            android.util.Log.d("UsbPrintRepo", "Render dims: ${renderWidth}x$renderHeight")
-
-            android.util.Log.d("UsbPrintRepo", "Creating bitmap...")
-            val bitmap = Bitmap.createBitmap(renderWidth, renderHeight, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            canvas.drawColor(Color.WHITE)
-            android.util.Log.d("UsbPrintRepo", "Bitmap created")
-
-            android.util.Log.d("UsbPrintRepo", "Rendering PDF to bitmap...")
-            try {
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                android.util.Log.d("UsbPrintRepo", "PDF rendered to bitmap successfully")
-            } catch (e: Exception) {
-                android.util.Log.e("UsbPrintRepo", "Page.render() FAILED: ${e.message}")
-                bitmap.recycle()
-                throw e
-            }
-
-            android.util.Log.d("UsbPrintRepo", "Converting bitmap to RGB...")
-            android.util.Log.d("UsbPrintRepo", "Bitmap size before convert: ${bitmap.width}x${bitmap.height}")
-
-            // Extract RGB bytes from ARGB bitmap
-            val pixels = IntArray(bitmap.width * bitmap.height)
-            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-
-            var nonWhitePixels = 0
-            for (pixel in pixels) {
-                if (pixel != Color.WHITE && pixel != 0xFFFFFFFF.toInt()) {
-                    nonWhitePixels++
-                }
-            }
-            android.util.Log.d("UsbPrintRepo", "Bitmap has $nonWhitePixels non-white pixels out of ${pixels.size}")
-
-            val rgbBytes = ByteArray(bitmap.width * bitmap.height * 3)
-            var idx = 0
-            for (pixel in pixels) {
-                rgbBytes[idx++] = Color.red(pixel).toByte()
-                rgbBytes[idx++] = Color.green(pixel).toByte()
-                rgbBytes[idx++] = Color.blue(pixel).toByte()
-            }
-            android.util.Log.d("UsbPrintRepo", "RGB bytes prepared: ${rgbBytes.size} bytes")
-
-            // Generate ESC/P-R data via JNI
-            val dpi = 360
-            val escprData = NativeUtils.nativeGenerateEscprData(rgbBytes, bitmap.width, bitmap.height, dpi)
-            if (escprData != null && escprData.size > 0) {
-                output.write(escprData)
-                android.util.Log.d("UsbPrintRepo", "Native ESC/P-R data: ${escprData.size} bytes")
-            } else {
-                android.util.Log.e("UsbPrintRepo", "ESC/P-R generation failed, trying ESC/P2 fallback...")
-                // Fallback to ESC/P2 black/white raster
-                val escp2Data = NativeUtils.nativeGenerateEscp2Data(rgbBytes, bitmap.width, bitmap.height)
-                if (escp2Data != null && escp2Data.size > 0) {
-                    output.write(escp2Data)
-                    android.util.Log.d("UsbPrintRepo", "Native ESC/P2 fallback data: ${escp2Data.size} bytes")
-                } else {
-                    android.util.Log.e("UsbPrintRepo", "Both ESC/P-R and ESC/P2 generation failed!")
-                    throw IllegalStateException("Failed to generate printer data")
-                }
-            }
-
-            bitmap.recycle()
-            android.util.Log.d("UsbPrintRepo", "Bitmap recycled, cleanup starting...")
-
-        } catch (e: Exception) {
-            android.util.Log.e("UsbPrintRepo", "renderPdfPageToEscP EXCEPTION: ${e.message}", e)
-            Timber.e(e, "Error rendering PDF page $pageIndex: ${e.message}")
-            // Return error message as text
-            val errorMsg = "Error rendering page ${pageIndex + 1}: ${e.message}"
-            output.write(errorMsg.toByteArray())
+    private suspend fun prepareImageData(job: PrintJob, settings: PrintSettings): ByteArray {
+        val route = requireSupportedRoute()
+        val source = decodeImage(job.documentUri) ?: throw IllegalStateException("无法读取图片: ${job.documentName}")
+        return try {
+            val driverOutput = PrintDriverEngine.renderBitmapForUsb(context, source, settings, route)
+            val result = driverOutput.bytes
+            Timber.d("${route.family} driver prepared ${result.size} bytes for image ${job.documentName}; exit=${driverOutput.exitCode}")
+            dumpDriverOutput(route, result)
+            result
         } finally {
-            // Clean up in reverse order
-            try {
-                page?.close()
-                android.util.Log.d("UsbPrintRepo", "Page closed")
-            } catch (e: Exception) {
-                android.util.Log.e("UsbPrintRepo", "Error closing page: ${e.message}")
-            }
-            try {
-                pdfRenderer?.close()
-                android.util.Log.d("UsbPrintRepo", "PdfRenderer closed")
-            } catch (e: Exception) {
-                android.util.Log.e("UsbPrintRepo", "Error closing PdfRenderer: ${e.message}")
-            }
-            try {
-                pfd?.close()
-                android.util.Log.d("UsbPrintRepo", "File descriptor closed")
-            } catch (e: Exception) {
-                android.util.Log.e("UsbPrintRepo", "Error closing file descriptor: ${e.message}")
-            }
+            source.recycle()
         }
-
-        val result = output.toByteArray()
-        android.util.Log.d("UsbPrintRepo", "renderPdfPageToEscP completed: ${result.size} bytes")
-        return result
     }
 
-    /**
-     * Build a simple ESC/P test page for Epson printers
-     */
-    private fun buildEscPTestPage(job: PrintJob, settings: PrintSettings): ByteArray {
-        val output = ByteArrayOutputStream()
-        android.util.Log.d("UsbPrintRepo", "buildEscPTestPage START")
-
-        // ESC/P initialization sequence
-        output.write(byteArrayOf(0x1B, 0x40)) // ESC @ - Initialize printer
-
-        // Set line spacing to 1/8 inch
-        output.write(byteArrayOf(0x1B, 0x30)) // ESC 0
-
-        // Center alignment
-        output.write(byteArrayOf(0x1B, 0x61, 0x01)) // ESC a 1 - Center align
-
-        // Bold text
-        output.write(byteArrayOf(0x1B, 0x45)) // ESC E - Bold on
-
-        // Title
-        output.write("cPrint Test Page\n".toByteArray(Charsets.UTF_8))
-
-        // Bold off
-        output.write(byteArrayOf(0x1B, 0x46)) // ESC F - Bold off
-
-        // Left alignment
-        output.write(byteArrayOf(0x1B, 0x61, 0x00)) // ESC a 0 - Left align
-
-        // Document info
-        output.write("\n".toByteArray(Charsets.UTF_8))
-        output.write("Document: ${job.documentName}\n".toByteArray(Charsets.UTF_8))
-        output.write("Pages: ${job.totalPages}\n".toByteArray(Charsets.UTF_8))
-        output.write("Copies: ${job.copies}\n".toByteArray(Charsets.UTF_8))
-        output.write("Paper: ${settings.paperSize.name}\n".toByteArray(Charsets.UTF_8))
-        output.write("\n".toByteArray(Charsets.UTF_8))
-
-        // Test pattern
-        output.write("----------------------------------------\n".toByteArray(Charsets.UTF_8))
-        output.write("Printer Test Pattern\n".toByteArray(Charsets.UTF_8))
-        output.write("----------------------------------------\n".toByteArray(Charsets.UTF_8))
-        output.write("0123456789ABCDEF0123456789ABCDEF01234567\n".toByteArray(Charsets.UTF_8))
-        output.write("Test print from cPrint Android app\n".toByteArray(Charsets.UTF_8))
-        output.write("----------------------------------------\n".toByteArray(Charsets.UTF_8))
-
-        // Form feed (page eject)
-        output.write(0x0C) // FF - Form feed
-
-        // Cut paper (if supported)
-        output.write(byteArrayOf(0x1D, 0x56, 0x00)) // GS V 0 - Cut paper
-
-        Timber.d("ESC/P test page prepared, size: ${output.size()} bytes")
-        android.util.Log.d("UsbPrintRepo", "buildEscPTestPage END: ${output.size()} bytes")
-        return output.toByteArray()
-    }
-
-    /**
-     * Convert bitmap to ESC/P2 raster commands for Epson inkjet printers.
-     * Uses ESC . command with correct 6-byte header format.
-     * m=0 (black), v=1 (180dpi), h=1 (180dpi), nL/nH = dots per line.
-     */
-    private fun convertBitmapToEscp2(bitmap: Bitmap): ByteArray {
-        val output = ByteArrayOutputStream()
-
-        val maxWidth = 512
-        val scaleFactor = if (bitmap.width > maxWidth) maxWidth.toFloat() / bitmap.width else 1.0f
-        val finalWidth = (bitmap.width * scaleFactor).toInt()
-        val finalHeight = (bitmap.height * scaleFactor).toInt()
-
-        android.util.Log.d("UsbPrintRepo", "Converting bitmap ${bitmap.width}x${bitmap.height} to ESC/P2...")
-        android.util.Log.d("UsbPrintRepo", "Scale factor: $scaleFactor -> ${finalWidth}x${finalHeight}")
-
-        val scaledBitmap = if (scaleFactor < 1.0f)
-            Bitmap.createScaledBitmap(bitmap, finalWidth, finalHeight, true)
-        else bitmap
-
-        val pixels = IntArray(finalWidth * finalHeight)
-        scaledBitmap.getPixels(pixels, 0, finalWidth, 0, 0, finalWidth, finalHeight)
-
-        val bytesPerLine = (finalWidth + 7) / 8
-        android.util.Log.d("UsbPrintRepo", "Bytes per line: $bytesPerLine, total lines: $finalHeight")
-
-        // ESC/P2 raster: ESC . m nL nH [data...]
-        // m=0 (black), nL/nH = horizontal dots
-        for (y in 0 until finalHeight) {
-            val rowOffset = y * finalWidth
-
-            val rowBytes = ByteArray(bytesPerLine)
-            for (x in 0 until finalWidth step 8) {
-                var byteVal = 0
-                for (bit in 0 until 8) {
-                    val px = x + bit
-                    if (px < finalWidth) {
-                        val pixel = pixels[rowOffset + px]
-                        val gray = (Color.red(pixel) * 299 +
-                                    Color.green(pixel) * 587 +
-                                    Color.blue(pixel) * 114) / 1000
-                        if (gray < 128) byteVal = byteVal or (0x80 ushr bit)  // MSB-first, 1=black
-                    }
-                }
-                rowBytes[x / 8] = byteVal.toByte()
-            }
-
-            // ESC . m nL nH data  (5-byte header)
-            output.write(0x1B)        // ESC
-            output.write(0x2E)        // .
-            output.write(0x00)        // m = 0 (black)
-            output.write(finalWidth and 0xFF)          // nL = dots low
-            output.write((finalWidth shr 8) and 0xFF)  // nH = dots high
-            output.write(rowBytes)    // bitmap data
+    private fun decodeImage(documentUri: String): Bitmap? {
+        val uri = Uri.parse(documentUri)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth.toLong() * bounds.outHeight / (sample.toLong() * sample) > maxImagePixels) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-
-        // Form Feed
-        output.write(0x0C)             // FF
-
-        if (scaledBitmap != bitmap) scaledBitmap.recycle()
-
-        val result = output.toByteArray()
-        android.util.Log.d("UsbPrintRepo", "ESC/P2 data: ${result.size} bytes")
-        return result
+        val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: return null
+        val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
+            runCatching { ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+                .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+        val degrees = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        if (degrees == 0f) return bitmap
+        val matrix = Matrix().apply { postRotate(degrees) }
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) bitmap.recycle()
+        return rotated
     }
 
-    /**
-     * Prepare image data for printing
-     */
-    private fun prepareImageData(job: PrintJob, settings: PrintSettings): ByteArray {
-        // In a real implementation, this would:
-        // 1. Load the image
-        // 2. Scale and convert to printer format
-        // 3. Generate PCL/ESC-P commands
-
-        return byteArrayOf() // Placeholder
+    /** Preserves the exact driver output for diagnosis on a debug build. */
+    private fun dumpDriverOutput(route: PrinterDriverRouter.Route, result: ByteArray) {
+        if (!com.cprint.app.BuildConfig.DEBUG) return
+        try {
+            val debugFile = java.io.File(context.getExternalFilesDir(null), "cprint_${route.family.name.lowercase()}_data.bin")
+            debugFile.writeBytes(result)
+            android.util.Log.d("UsbPrintRepo", "${route.family} driver data dumped to: ${debugFile.absolutePath} (${result.size} bytes)")
+        } catch (e: Exception) {
+            android.util.Log.e("UsbPrintRepo", "Failed to dump debug file: ${e.message}")
+        }
     }
 
     /**
@@ -913,18 +657,8 @@ class UsbPrintRepositoryImpl @Inject constructor(
         return false
     }
 
-    /**
-     * Get PCL paper size code
-     */
-    private fun getPaperSizeCode(paperSize: String): Int {
-        return when (paperSize) {
-            "A4" -> 26
-            "A5" -> 25
-            "A3" -> 27
-            "LETTER" -> 2
-            "LEGAL" -> 3
-            "B5" -> 45
-            else -> 26 // Default to A4
-        }
+
+    companion object {
+        private const val MAX_IMAGE_PIXELS = 24_000_000L
     }
 }

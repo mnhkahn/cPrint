@@ -1,8 +1,15 @@
 package com.cprint.app.driver
 
+import com.cprint.app.driver.catalog.DriverCatalog
 import java.util.Locale
 
-/** IEEE-1284 identity parsing and conservative driver selection. */
+/**
+ * IEEE-1284 identity parsing and catalog-driven driver selection.
+ *
+ * Every family is matched against its bundled model catalog; vendor IDs only
+ * decide which families are consulted and in which order, so a model never
+ * depends on a hard-coded name.
+ */
 object PrinterDriverRouter {
     enum class Family { ESCPR, GUTENPRINT, HPLIP, SPLIX, UNSUPPORTED }
 
@@ -17,7 +24,10 @@ object PrinterDriverRouter {
         val family: Family,
         val pack: DriverPackager.DriverPack?,
         val modelId: String?,
-        val reason: String
+        val ppd: String? = null,
+        val colorDevice: Boolean? = null,
+        val reason: String,
+        val score: Int = 0
     )
 
     fun parseDeviceId(raw: String?): Identity {
@@ -39,40 +49,72 @@ object PrinterDriverRouter {
         )
     }
 
-    fun route(vendorId: Int, identity: Identity): Route {
-        val manufacturer = identity.manufacturer.orEmpty().uppercase(Locale.US)
-        val model = identity.model.orEmpty()
-        val modelUpper = model.uppercase(Locale.US)
+    fun route(vendorId: Int, identity: Identity, catalog: DriverCatalog? = null): Route {
+        val manufacturer = identity.manufacturer.orEmpty()
+        val model = identity.model.orEmpty().takeIf { it.isNotBlank() }
+        val vendor = manufacturer.ifBlank { vendorName(vendorId) }
+        val vendorKey = DriverCatalog.normalize(vendor)
+        val isEpson = vendorId == EPSON_VID || vendorKey == "epson"
+        val isHp = vendorId == HP_VID || vendorKey in setOf("hp", "hewlett packard", "apollo")
+        val isSamsungLike = vendorId == SAMSUNG_VID ||
+            vendorKey in setOf("samsung", "xerox", "fuji xerox", "fujixerox", "dell", "dell inc", "toshiba", "lexmark")
+
+        fun match(family: Family) = catalog?.match(family, model, null, vendor)?.let { m ->
+            Route(family, packOf(family), m.model.id ?: m.model.name, m.model.ppd, m.model.color,
+                "${family.name.lowercase()} catalog match (${m.score}): ${m.model.name}", m.score)
+        }
+        fun fallback(family: Family, modelId: String?, reason: String) =
+            Route(family, packOf(family), modelId, null, null, reason, 0)
+
         return when {
-            vendorId == EPSON_VID || manufacturer.contains("EPSON") -> Route(
-                family = Family.ESCPR,
-                pack = DriverPackager.DRV_ESCPR,
-                modelId = epsonModelId(model) ?: "L3118",
-                reason = "IEEE-1284 identifies an Epson printer"
-            )
-            vendorId == HP_VID || manufacturer.contains("HEWLETT") || manufacturer == "HP" -> Route(
-                Family.HPLIP, DriverPackager.DRV_HPLIP, model.takeIf { it.isNotBlank() },
-                "IEEE-1284 identifies an HP printer"
-            )
-            vendorId == SAMSUNG_VID || manufacturer.contains("SAMSUNG") ||
-                manufacturer.contains("XEROX") && modelUpper.contains("PHASER") -> Route(
-                Family.SPLIX, DriverPackager.DRV_SPLIX, model.takeIf { it.isNotBlank() },
-                "IEEE-1284 identifies a Samsung/Xerox SPLIX-family printer"
-            )
-            model.isNotBlank() -> Route(
-                Family.GUTENPRINT, DriverPackager.DRV_GUTENPRINT, model,
-                "Model is present but no manufacturer-specific route is available"
-            )
-            else -> Route(Family.UNSUPPORTED, null, null, "Printer did not return an IEEE-1284 model")
+            isEpson -> match(Family.ESCPR)
+                ?: match(Family.GUTENPRINT)
+                ?: epsonModelId(model)?.let { fallback(Family.ESCPR, it, "Epson printer not in any catalog; trying escpr with the IEEE-1284 model") }
+                ?: unsupported("Epson printer did not report a model")
+            isHp -> match(Family.HPLIP)
+                ?: if (identity.commands.any { it.startsWith("PCL") }) {
+                    fallback(
+                        Family.HPLIP, null,
+                        "HP printer not in the hplip catalog; using the generic PCL 5c/PCL XL PPD"
+                    ).copy(ppd = GENERIC_PCL_PPD)
+                } else null
+                ?: match(Family.GUTENPRINT)
+                ?: unsupported("HP printer not in the hplip catalog and no PCL command reported")
+            isSamsungLike -> match(Family.SPLIX)
+                ?: match(Family.GUTENPRINT)
+                ?: unsupported("$vendor printer not in any catalog")
+            model != null -> match(Family.GUTENPRINT)
+                ?: unsupported("No open driver for $vendor $model")
+            else -> unsupported("Printer did not return an IEEE-1284 model")
         }
     }
 
-    private fun epsonModelId(model: String): String? =
-        Regex("\\b(?:ET|L|XP|WF)-?\\d{3,5}\\b", RegexOption.IGNORE_CASE)
-            .find(model)
-            ?.value
-            ?.replace("-", "")
-            ?.uppercase(Locale.US)
+    fun packOf(family: Family): DriverPackager.DriverPack? = when (family) {
+        Family.ESCPR -> DriverPackager.DRV_ESCPR
+        Family.GUTENPRINT -> DriverPackager.DRV_GUTENPRINT
+        Family.HPLIP -> DriverPackager.DRV_HPLIP
+        Family.SPLIX -> DriverPackager.DRV_SPLIX
+        Family.UNSUPPORTED -> null
+    }
+
+    /** Strips the marketing suffix Epson puts in IEEE-1284 IDs ("L3110 Series" -> "L3110"). */
+    fun epsonModelId(model: String?): String? {
+        val text = model ?: return null
+        Regex("\\b(?:ET|L|XP|WF|PX|PM|TX|CX|SX|NX|BX|WF|M)-?\\d{3,5}[A-Z]{0,3}\\b", RegexOption.IGNORE_CASE)
+            .find(text)?.value?.let { return it.replace("-", "").replace(" ", "").uppercase(Locale.US) }
+        return text.replace(Regex("\\s+Series$", RegexOption.IGNORE_CASE), "").trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun unsupported(reason: String) = Route(Family.UNSUPPORTED, null, null, null, null, reason, 0)
+
+    private fun vendorName(vendorId: Int): String = when (vendorId) {
+        EPSON_VID -> "Epson"; HP_VID -> "HP"; SAMSUNG_VID -> "Samsung"
+        0x04A9 -> "Canon"; 0x04F9 -> "Brother"; 0x0924 -> "Xerox"; 0x043D -> "Lexmark"
+        0x0482 -> "Kyocera"; 0x05A0 -> "Ricoh"; 0x0625 -> "OKI"; 0x0488 -> "Pantum"
+        else -> "0x%04X".format(vendorId)
+    }
+
+    const val GENERIC_PCL_PPD = "Generic-PCL_5c_PCL_XL_Printer.ppd"
 
     private const val EPSON_VID = 0x04B8
     private const val HP_VID = 0x03F0

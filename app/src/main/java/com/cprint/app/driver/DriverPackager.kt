@@ -93,7 +93,9 @@ object DriverPackager {
         if (!execInstalled || !so.exists()) {
             throw IllegalStateException("Driver pack ${pack.libId} has no binary for ABI ${Build.SUPPORTED_ABIS.joinToString()}")
         }
+        // Android refuses to dlopen writable libraries on newer releases.
         so.setReadable(true)
+        so.setWritable(false, false)
         Timber.d("DriverPackager: ${pack.libId} installed, so=${so.length()} bytes")
         return so
     }
