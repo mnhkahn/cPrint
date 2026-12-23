@@ -50,6 +50,12 @@ out/
 *.zip
 *.tar.gz
 *.rar
+# Driver packs are built by driver-build/*.sh from upstream GPL sources and
+# ship inside the APK; keep them versioned despite the generic zip ignore.
+!app/src/main/assets/driver/packs/*.zip
+# driver-build fetch/build scratch dirs (upstream source trees)
+driver-build/*/build/
+driver-build/*/src/
 
 # The Gradle wrapper is required for CI; this exception must come after *.jar.
 !/gradle/wrapper/gradle-wrapper.jar

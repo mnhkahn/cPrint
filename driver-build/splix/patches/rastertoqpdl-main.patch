@@ -1,0 +1,11 @@
+--- splix_src/src/rastertoqpdl.cpp.bak	2026-12-23 19:09:18
++++ splix_src/src/rastertoqpdl.cpp	2026-12-23 19:13:17
+@@ -30,7 +30,7 @@
+ #include "rendering.h"
+ #include "options.h"
+ 
+-int main(int argc, char **argv)
++extern "C" int splix_main(int argc, char **argv)
+ {
+     const char *jobid, *user, *title, *options, *ppdFile, *file;
+     unsigned long copies;

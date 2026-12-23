@@ -1,0 +1,109 @@
+--- a/src/job.h
++++ b/src/job.h
+@@ -26,12 +26,8 @@
+ struct page_params {
+   int num_copies;
+   int resolution;
+-  int page_speed;
+-  bool ras1200;
+   bool duplex;
+-  bool tumble;
+   bool economode;
+-  int density_adjust;
+   std::string sourcetray;
+   std::string mediatype;
+   std::string papersize;
+@@ -39,12 +35,8 @@
+   bool operator==(const page_params &o) const {
+     return num_copies == o.num_copies
+       && resolution == o.resolution
+-      && page_speed == o.page_speed
+-      && ras1200 == o.ras1200
+       && duplex == o.duplex
+-      && tumble == o.tumble
+       && economode == o.economode
+-      && density_adjust == o.density_adjust
+       && sourcetray == o.sourcetray
+       && mediatype == o.mediatype
+       && papersize == o.papersize;
+--- a/src/job.cc
++++ b/src/job.cc
+@@ -56,17 +56,12 @@
+ 
+ void job::write_page_header() {
+   fprintf(out_, "\033%%-12345X@PJL\n");
+-  if (page_params_.ras1200) {
++  if (page_params_.resolution != 1200) {
++    fprintf(out_, "@PJL SET RAS1200MODE = FALSE\n");
++    fprintf(out_, "@PJL SET RESOLUTION = %d\n", page_params_.resolution);
++  } else {
+     fprintf(out_, "@PJL SET RAS1200MODE = TRUE\n");
+     fprintf(out_, "@PJL SET RESOLUTION = 600\n");
+-  } else {
+-    fprintf(out_, "@PJL SET RAS1200MODE = FALSE\n");
+-    fprintf(out_, "@PJL SET RESOLUTION = %d\n",
+-            page_params_.resolution);
+-    if (page_params_.resolution == 1200) {
+-      fprintf(out_, "@PJL SET PAPERFEEDSPEED = %s\n",
+-              page_params_.page_speed ? "FULL" : "HALF");
+-    }
+   }
+   fprintf(out_, "@PJL SET ECONOMODE = %s\n",
+           page_params_.economode ? "ON" : "OFF");
+@@ -74,10 +69,6 @@
+           page_params_.sourcetray.c_str());
+   fprintf(out_, "@PJL SET MEDIATYPE = %s\n",
+           page_params_.mediatype.c_str());
+-  fprintf(out_, "@PJL SET DENSITY=%d\n",
+-          page_params_.density_adjust);
+-  fprintf(out_, "@PJL SET DEVBIASADJUST=%d\n",
+-          page_params_.density_adjust);
+   fprintf(out_, "@PJL SET PAPER = %s\n",
+           page_params_.papersize.c_str());
+   fprintf(out_, "@PJL SET PAGEPROTECT = AUTO\n");
+@@ -85,18 +76,10 @@
+   fprintf(out_, "@PJL ENTER LANGUAGE = PCL\n");
+ 
+   fputs("\033E", out_);
+-  fprintf(out_, "\033&l%dX",
+-          std::max(1, page_params_.num_copies));
++  fprintf(out_, "\033&l%dX", std::max(1, page_params_.num_copies));
+ 
+-  fprintf(out_, "\033&u%dD",
+-          page_params_.resolution);
+-  fprintf(out_, "\033*t%dR",
+-          page_params_.ras1200 ? 600 : page_params_.resolution);
+-
+-  if (page_params_.duplex || page_params_.tumble) {
++  if (page_params_.duplex) {
+     fputs("\033&l2S", out_);
+-  } else {
+-    fputs("\033&l0S", out_);
+   }
+ }
+ 
+--- a/src/main.cc
++++ b/src/main.cc
+@@ -108,13 +108,9 @@
+   page_params p = { };
+   p.num_copies = header.NumCopies;
+   p.resolution = header.HWResolution[0];
+-  p.page_speed = header.cupsInteger[12];
+-  p.ras1200 = (p.resolution == 1200 && p.page_speed == 2);
+   p.economode = header.cupsInteger[10];
+-  p.density_adjust = (header.cupsInteger[11] - 100);
+   p.mediatype = header.MediaType;
+   p.duplex = header.Duplex;
+-  p.tumble = header.Tumble;
+ 
+   if (header.MediaPosition < sources.size())
+     p.sourcetray = sources[header.MediaPosition];
+@@ -133,7 +129,7 @@
+ }  // namespace
+ 
+ 
+-int main(int argc, char *argv[]) {
++extern "C" int brlaser_main(int argc, char *argv[]) {
+   fprintf(stderr, "INFO: %s version %s\n", PACKAGE, VERSION);
+ 
+   if (argc != 6 && argc != 7) {
