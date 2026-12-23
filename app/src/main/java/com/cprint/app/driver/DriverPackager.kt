@@ -34,7 +34,8 @@ object DriverPackager {
         val bundled: Boolean = false
     )
 
-    val DRV_ESCPR = DriverPack("pack_drivers", "drv_escpr", "1.8.5", "libdrvescprJNI.so")
+    /** Our own escpr build (GPL-2.0+, compiled from source) shipped inside the APK. */
+    val DRV_ESCPR = DriverPack("pack_drivers", "drv_escpr", "1.8.10", "libdrvescprJNI.so", bundled = true)
     val DRV_GUTENPRINT = DriverPack("pack_drivers", "drv_gutenprint", "5.2.8-pre1s", "libdrvgutenprintJNI.so")
     val DRV_HPLIP = DriverPack("pack_drivers", "drv_hplip", "3.25.6", "libdrvhplipJNI.so")
     /** Our own splix build (GPL-2.0+, compiled from source) shipped inside the APK. */

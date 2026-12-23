@@ -9,7 +9,7 @@ fetch / build 脚本、我们维护的兼容层和补丁，任何人都可以复
 |------|------|------|--------|----------|
 | brlaser | Debian pool `brlaser_6.2.8.orig.tar.gz` | 6.2 | GPL-2.0+ | Brother 单色激光（约 40 款） |
 | splix | `github.com/OpenPrinting/splix` @ `5e1d28fd` | 2.0.0 | GPL-2.0+ | Samsung/Dell/Xerox/HP GDI 激光（109 款） |
-| escpr | 待做（Debian pool / AOSP `external/epson-inkjet-printer-escpr`） | 1.8.x | GPL-2.0+ | Epson 喷墨 |
+| escpr | Debian pool `epson-inkjet-printer-escpr_1.8.10.orig.tar.gz` | 1.8.10 | GPL-2.0+ | Epson ESC/P-R 喷墨（全系列，引擎与型号无关） |
 | hplip | 待做（Debian pool `hplip_3.26.4+dfsg0`） | 3.26.x | GPL-2.0+/MIT | HP 激光/喷墨 |
 | gutenprint | 待做（`gimp-print/gutenprint` 5.3.x，需自写 IJS 服务端） | 5.3.x | GPL-2.0+ | 1300+ 各品牌 |
 
@@ -41,6 +41,20 @@ driver-build/splix/fetch.sh  && driver-build/splix/build.sh
 
 ### splix（patches/rastertoqpdl-main.patch）
 1. `main()` 改为 `extern "C" int splix_main()`。
+
+### escpr（patches/escpr-1.8.10-cprint.patch）
+1. 补 `#include "epson-escpr-services.h"`（上游 filter.c 用了 obsClear 却没
+   包含声明，老编译器靠隐式声明混过去）。
+2. `main` 改名 `escpr_main`（JNI 壳入口）。
+3. argc 兼容 13 参数协议（NokoPrint 惯例：argv[0]=.so 路径、无 quietmode
+   参数），缺省 quietmode="Off"；上游 CUPS 惯例 14 参数仍然支持。
+
+编译注意（都踩过）：
+- 必须带 lib/Makefile.am 里的 8 个 `-DGCOMSW_*` 功能宏，否则协议函数表
+  为空，SendCommand 跳空指针（SIGSEGV）。
+- `-fcommon`：epson-escpr-api.c 与 filter.c 重复定义 jobFnc/epsCmnFnc 等
+  全局，靠 common symbols 合并。
+- 引擎按 300dpi 或 600dpi 收原始行；页流 = 每页一个页号字节 + 裸行。
 
 ## 自写兼容层（compat/）
 

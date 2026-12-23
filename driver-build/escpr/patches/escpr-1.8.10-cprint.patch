@@ -1,0 +1,38 @@
+--- a/src/filter.c
++++ b/src/filter.c
+@@ -30,6 +30,7 @@
+ #include <errno.h>
+ 
+ #include "epson-protocol.h"
++#include "epson-escpr-services.h"
+ #include "epson-escpr-api.h"
+ #include "epson-escpr-mem.h"
+ 
+@@ -198,7 +199,7 @@
+ 
+ /* Useage: epson-escpr model width_pixel height_pixel Ink PageSize MediaType */
+ int
+-main (int argc, char *argv[])
++escpr_main (int argc, char *argv[])
+ {
+ 	filter_option_t fopt;
+ 
+@@ -245,7 +246,7 @@
+ 	DEBUG_START;
+ 	err_init (argv[0]);
+ 
+-	if (argc != 14)
++	if (argc != 13 && argc != 14)
+ 	{
+ 		for ( i = 1; i < argc; i++ ) {
+ 			if ( (0 == strncmp(argv[i], "-v", (strlen("-v")+1)) )
+@@ -291,7 +292,8 @@
+ 	strncpy (fopt.brightness, argv[10], NAME_MAX);
+ 	strncpy (fopt.contrast, argv[11], NAME_MAX);
+ 	strncpy (fopt.saturation, argv[12], NAME_MAX);
+-	strncpy (fopt.quietmode, argv[13], NAME_MAX);
++	/* cPrint: NokoPrint-compatible 13-arg protocol omits quietmode */
++	strncpy (fopt.quietmode, (argc == 14) ? argv[13] : "Off", NAME_MAX);
+ 	
+ 	debug_msg("all para\n");
+ 	for(i = 0; i< argc; i++){
