@@ -115,6 +115,17 @@ class UsbPrintRepositoryImpl @Inject constructor(
                 checkNotNull(bulkOutEndpoint) { "打印机端点未初始化" }
                 Timber.d("USB connection verified: device=${currentDevice?.deviceName}, endpoint=$bulkOutEndpoint")
 
+                // IPP-over-USB printers (interface 7/1/4) with no legacy print
+                // interface take the driverless route; everything else keeps its family.
+                val device = currentDevice
+                if (device != null && !hasLegacyPrintInterface(device)) {
+                    val ippInterface = com.cprint.app.driver.ipp.IppUsbTransport.findIppInterface(device)
+                    if (ippInterface != null) {
+                        stage = "ipp"
+                        return@withContext printViaIppOverUsb(device, job, settings)
+                    }
+                }
+
                 // Prepare print data based on document type and settings
                 Log.i("UsbPrintRepo", "Preparing print data: type=${job.documentType}")
                 stage = "render"
@@ -489,6 +500,67 @@ class UsbPrintRepositoryImpl @Inject constructor(
             tonerLow = data.getOrNull(0)?.toInt()?.and(0x08) != 0,
             errorCode = if (data.size > 1) data[1].toInt() else null
         )
+    }
+
+    private fun hasLegacyPrintInterface(device: android.hardware.usb.UsbDevice): Boolean {
+        for (i in 0 until device.interfaceCount) {
+            val iface = device.getInterface(i)
+            if (iface.interfaceClass == android.hardware.usb.UsbConstants.USB_CLASS_PRINTER &&
+                iface.interfaceSubclass == 1 && iface.interfaceProtocol in 1..3
+            ) return true
+        }
+        return false
+    }
+
+    /** Driverless path for IPP-over-USB-only printers: render to PWG raster and post. */
+    private suspend fun printViaIppOverUsb(
+        device: android.hardware.usb.UsbDevice,
+        job: PrintJob,
+        settings: PrintSettings
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val transport = com.cprint.app.driver.ipp.IppUsbTransport.open(usbManager, device)
+            ?: return@withContext Result.failure(IllegalStateException("无法打开 IPP-over-USB 通道，请重新插拔打印机"))
+        val job2 = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        try {
+            val printer = com.cprint.app.driver.ipp.IppUsbPrinter(transport)
+            _printProgress.value = 0
+            val pagesToPrint = settings.pageRange?.toPageIndexes(job.totalPages) ?: (0 until job.totalPages).toList()
+            val renderPage: suspend (index: Int, widthPx: Int, heightPx: Int) -> android.graphics.Bitmap = { index, widthPx, heightPx ->
+                when (job.documentType) {
+                    "application/pdf" -> {
+                        context.contentResolver.openFileDescriptor(Uri.parse(job.documentUri), "r")!!.use { pfd ->
+                            android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
+                                renderer.openPage(pagesToPrint[index]).use { page ->
+                                    val bitmap = android.graphics.Bitmap.createBitmap(widthPx, heightPx, android.graphics.Bitmap.Config.ARGB_8888)
+                                    bitmap.eraseColor(android.graphics.Color.WHITE)
+                                    page.render(
+                                        bitmap, null,
+                                        PrintDriverEngine.pageToRasterMatrix(
+                                            page.width, page.height, widthPx, heightPx, settings.orientation
+                                        ),
+                                        android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT
+                                    )
+                                    bitmap
+                                }
+                            }
+                        }
+                    }
+                    else -> throw IllegalArgumentException("IPP 直连暂只支持 PDF，图片请转 PDF 后打印")
+                }
+            }
+            val result = printer.print(
+                pageCount = pagesToPrint.size,
+                settings = settings,
+                jobName = job.documentName,
+                checkActive = { job2?.ensureActive(); check(!isCancelled) { "打印已取消" } },
+                renderPage = renderPage
+            )
+            _printProgress.value = 100
+            Timber.d("IPP print ok: ${result.statusText}, ${result.bytesSent} bytes")
+            Result.success(Unit)
+        } finally {
+            transport.close()
+        }
     }
 
     /**

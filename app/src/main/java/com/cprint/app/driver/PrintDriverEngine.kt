@@ -299,7 +299,7 @@ object PrintDriverEngine {
 
     // Drivers consume rows in paper feed order. Fit the page to the same logical
     // sheet as the preview, then turn landscape onto that raster.
-    internal fun pageToRasterMatrix(
+    fun pageToRasterMatrix(
         sourceWidth: Int,
         sourceHeight: Int,
         rasterWidth: Int,
