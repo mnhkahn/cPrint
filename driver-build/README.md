@@ -10,7 +10,7 @@ fetch / build 脚本、我们维护的兼容层和补丁，任何人都可以复
 | brlaser | Debian pool `brlaser_6.2.8.orig.tar.gz` | 6.2 | GPL-2.0+ | Brother 单色激光（约 40 款） |
 | splix | `github.com/OpenPrinting/splix` @ `5e1d28fd` | 2.0.0 | GPL-2.0+ | Samsung/Dell/Xerox/HP GDI 激光（109 款） |
 | escpr | Debian pool `epson-inkjet-printer-escpr_1.8.10.orig.tar.gz` | 1.8.10 | GPL-2.0+ | Epson ESC/P-R 喷墨（全系列，引擎与型号无关） |
-| hplip | 待做（Debian pool `hplip_3.26.4+dfsg0`） | 3.26.x | GPL-2.0+/MIT | HP 激光/喷墨 |
+| hplip | Debian pool `hplip_3.26.4+dfsg0.orig.tar.xz` | 3.26.4 | GPL-2.0+/MIT | HP 激光/喷墨（881 PPD + 2 个手写 Generic 兜底；ZJS/PCLm/JetReady/HBPL1 暂缺，见下） |
 | gutenprint | 待做（`gimp-print/gutenprint` 5.3.x，需自写 IJS 服务端） | 5.3.x | GPL-2.0+ | 1300+ 各品牌 |
 
 ## 构建环境
@@ -55,6 +55,19 @@ driver-build/splix/fetch.sh  && driver-build/splix/build.sh
 - `-fcommon`：epson-escpr-api.c 与 filter.c 重复定义 jobFnc/epsCmnFnc 等
   全局，靠 common symbols 合并。
 - 引擎按 300dpi 或 600dpi 收原始行；页流 = 每页一个页号字节 + 裸行。
+
+### hplip（patches/hplip-3.26.4-cprint.patch）
+1. EncapsulatorFactory：ljzjstream/ljzxstream/quickconnect/ljjetready/hbpl1
+   分支改为返回 NULL（这些封装需要 libjpeg；Job::Init 会干净地报
+   NO_PRINTER_SELECTED）。暂缺机型：LaserJet 1018/1020/1022（ZJS）、
+   PCLm 新机、Business Inkjet（HBPL1）——后续引入 libjpeg-turbo 补齐。
+2. 4 个源文件的 `#include "utils.h"` 改为 `../../common/utils.h`：避免
+   与 prnt/hpcups/Utils.h 冲突（大小写不敏感文件系统上会错解析）。
+3. `main` → `extern "C" int hpcups_main`（JNI 壳入口）。
+- 编译加 `-DDISABLE_IMAGEPROCESSOR`（imageProcessor 库上游不含在
+  hplip 源码里，且只影响 ljzjstream 通道）。
+- PPD：上游 ppd/hpcups 881 个 + 2 个手写 Generic PCL 5c/5e PPD（未知
+  HP 机型的路由兜底，`*hpPrinterLanguage` 分别为 ljcolor/ljmono）。
 
 ## 自写兼容层（compat/）
 

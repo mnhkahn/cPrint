@@ -1,0 +1,111 @@
+--- a/prnt/hpcups/EncapsulatorFactory.cpp
++++ b/prnt/hpcups/EncapsulatorFactory.cpp
+@@ -31,17 +31,12 @@
+ #include "CommonDefinitions.h"
+ #include "EncapsulatorFactory.h"
+ #include "Encapsulator.h"
+-#include "Hbpl1.h"
+ #include "Pcl3.h"
+ #include "Pcl3Gui.h"
+ #include "Pcl3Gui2.h"
+ #include "LJMono.h"
+ #include "LJColor.h"
+ #include "LJFastRaster.h"
+-#include "LJZjStream.h"
+-#include "LJZxStream.h"
+-#include "QuickConnect.h"
+-#include "LJJetReady.h"
+ #include "Lidil.h"
+ #include <string.h>
+ 
+@@ -53,7 +48,8 @@
+ 
+     if (!strcmp (encap_tech, "hbpl1"))
+     {
+-        return new Hbpl1();
++        dbglog("HPCupsFilter: hbpl1 not built in this pack (needs libjpeg)\n");
++        return NULL;
+     }
+ 
+     if (!strcmp (encap_tech, "pcl3"))
+@@ -82,19 +78,23 @@
+     }
+     if (!strcmp (encap_tech, "ljzjstream"))
+     {
+-        return new LJZjStream();
++        dbglog("HPCupsFilter: ljzjstream (ZJS) not built in this pack (needs libjpeg)\n");
++        return NULL;
+     }
+     if (!strcmp (encap_tech, "ljzxstream"))
+     {
+-        return new LJZxStream();
++        dbglog("HPCupsFilter: ljzxstream (ZxStream) not built in this pack (needs libjpeg)\n");
++        return NULL;
+     }
+     if (!strcmp (encap_tech, "quickconnect"))
+     {
+-        return new QuickConnect();
++        dbglog("HPCupsFilter: quickconnect not built in this pack (needs libjpeg)\n");
++        return NULL;
+     }
+     if (!strcmp (encap_tech, "ljjetready"))
+     {
+-        return new LJJetReady();
++        dbglog("HPCupsFilter: ljjetready not built in this pack (needs libjpeg)\n");
++        return NULL;
+     }
+     if (!strcmp (encap_tech, "lidil"))
+     {
+--- a/prnt/hpcups/HPCupsFilter.cpp
++++ b/prnt/hpcups/HPCupsFilter.cpp
+@@ -40,7 +40,7 @@
+ #include <sys/wait.h>
+ #include <sys/utsname.h>
+ #include <time.h>
+-#include "utils.h"
++#include "../../common/utils.h"
+ 
+ #define HP_FILE_VERSION_STR    "03.09.08.0"
+ 
+@@ -48,7 +48,7 @@
+ 
+ 
+ #ifndef UNITTESTING 
+-int main (int  argc, char *argv[])
++extern "C" int hpcups_main (int  argc, char *argv[])
+ {
+     openlog("hpcups", LOG_PID,  LOG_DAEMON);
+ 
+--- a/prnt/hpcups/Hbpl1.cpp
++++ b/prnt/hpcups/Hbpl1.cpp
+@@ -35,7 +35,7 @@
+ 
+ #include <dlfcn.h>
+ #include "Hbpl1.h"
+-#include "utils.h"
++#include "../../common/utils.h"
+ #define ZJC_BAND_HEIGHT    100
+ #define ON 1
+ #define OFF 0
+--- a/prnt/hpcups/SystemServices.cpp
++++ b/prnt/hpcups/SystemServices.cpp
+@@ -30,7 +30,7 @@
+ 
+ #include "CommonDefinitions.h"
+ #include "SystemServices.h"
+-#include "utils.h"
++#include "../../common/utils.h"
+ 
+ SystemServices::SystemServices(int iLogLevel, int job_id, char* user_name) : m_iLogLevel(iLogLevel)
+ {
+--- a/prnt/hpcups/Utils.cpp
++++ b/prnt/hpcups/Utils.cpp
+@@ -29,7 +29,7 @@
+ \*****************************************************************************/
+ 
+ #include "CommonDefinitions.h"
+-#include "utils.h"
++#include "../../common/utils.h"
+ 
+ int SendChunkHeader (BYTE *szStr, DWORD dwSize, DWORD dwChunkType, DWORD dwNumItems)
+ {

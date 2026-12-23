@@ -1,0 +1,97 @@
+*PPD-Adobe: "4.3"
+*% Generic monochrome PCL printer PPD for cPrint's bundled hpcups build.
+*% Hand-written (public domain data); mirrors the NokoPrint fallback PPD
+*% so unknown HP lasers still route to hpcups/LJMono.
+*FormatVersion: "4.3"
+*FileVersion: "3.26.4"
+*LanguageVersion: English
+*LanguageEncoding: ISOLatin1
+*PCFileName: "Generic-PCL_5c_PCL_XL_Printer.ppd"
+*Product: "(Generic PCL 5c/PCL XL color printer)"
+*Manufacturer: "HP"
+*ModelName: "Generic PCL 5e PCL XL Printer"
+*ShortNickName: "Generic PCL 5c/PCL XL color Printer"
+*NickName: "Generic PCL 5c/PCL XL color Printer, hpcups 3.26.4"
+*PSVersion: "(3010.000) 0"
+*LanguageLevel: "3"
+*ColorDevice: True
+*DefaultColorSpace: RGB
+*FileSystem: False
+*Throughput: "8"
+*LandscapeOrientation: Plus90
+*VariablePaperSize: False
+*TTRasterizer: Type42
+*% Driver-defined attributes...
+*hpPrinterLanguage: "ljcolor"
+*hpPrinterPlatform: "ljcolor"
+*HPSPDClass: "3"
+*OpenUI *PageSize/Media Size: PickOne
+*DefaultPageSize: A4
+*PageSize Letter/US Letter: "612 792"
+*PageSize Legal/US Legal: "612 1008"
+*PageSize Executive/Executive: "522 757"
+*PageSize A4/A4: "595 842"
+*PageSize A5/A5: "420 595"
+*PageSize A6/A6: "297 420"
+*PageSize B5/JIS B5: "516 729"
+*PageSize Env10/Envelope #10: "297 684"
+*PageSize EnvDL/Envelope DL: "312 624"
+*PageSize EnvC5/Envelope C5: "459 649"
+*PageSize Photo4x6/Photo 4x6: "288 432"
+*End
+*OpenUI *PageRegion/Media Size: PickOne
+*DefaultPageRegion: A4
+*PageRegion Letter/US Letter: "612 792"
+*PageRegion Legal/US Legal: "612 1008"
+*PageRegion Executive/Executive: "522 757"
+*PageRegion A4/A4: "595 842"
+*PageRegion A5/A5: "420 595"
+*PageRegion A6/A6: "297 420"
+*PageRegion B5/JIS B5: "516 729"
+*PageRegion Env10/Envelope #10: "297 684"
+*PageRegion EnvDL/Envelope DL: "312 624"
+*PageRegion EnvC5/Envelope C5: "459 649"
+*PageRegion Photo4x6/Photo 4x6: "288 432"
+*End
+*DefaultImageableArea: A4
+*ImageableArea Letter/US Letter: "10.75 15 601.25 777"
+*ImageableArea Legal/US Legal: "10.75 15 601.25 993"
+*ImageableArea Executive/Executive: "10.75 15 511.25 742"
+*ImageableArea A4/A4: "10.75 15.5 584.25 826.5"
+*ImageableArea A5/A5: "10.75 15.5 409.25 579.5"
+*ImageableArea A6/A6: "10.75 15.5 286.25 404.5"
+*ImageableArea B5/JIS B5: "10.75 15.5 505.25 713.5"
+*ImageableArea Env10/Envelope #10: "10.75 15.5 286.25 668.5"
+*ImageableArea EnvDL/Envelope DL: "10.75 15.5 301.25 608.5"
+*ImageableArea EnvC5/Envelope C5: "10.75 15.5 448.25 633.5"
+*ImageableArea Photo4x6/Photo 4x6: "10.75 15.5 277.25 416.5"
+*DefaultPaperDimension: A4
+*PaperDimension Letter/US Letter: "612 792"
+*PaperDimension Legal/US Legal: "612 1008"
+*PaperDimension Executive/Executive: "522 757"
+*PaperDimension A4/A4: "595 842"
+*PaperDimension A5/A5: "420 595"
+*PaperDimension A6/A6: "297 420"
+*PaperDimension B5/JIS B5: "516 729"
+*PaperDimension Env10/Envelope #10: "297 684"
+*PaperDimension EnvDL/Envelope DL: "312 624"
+*PaperDimension EnvC5/Envelope C5: "459 649"
+*PaperDimension Photo4x6/Photo 4x6: "288 432"
+*OpenUI *Duplex/Double-Sided Printing: PickOne
+*DefaultDuplex: None
+*Duplex None/Long-edge binding: "<</Duplex false>>setpagedevice"
+*Duplex DuplexNoTumble/Long-edge binding: "<</Duplex true/Tumble false>>setpagedevice"
+*Duplex DuplexTumble/Short-edge binding: "<</Duplex true/Tumble true>>setpagedevice"
+*CloseUI: *Duplex
+*OpenUI *ColorModel/Color Mode: PickOne
+*DefaultColorModel: Gray
+*ColorModel Gray/Black and White: "<</cupsColorSpace 3/cupsBitsPerColor 1/cupsBitsPerPixel 1/cupsNumColors 1>>setpagedevice"
+*ColorModel RGB/Color: "<</cupsColorSpace 1/cupsBitsPerColor 8/cupsBitsPerPixel 24/cupsNumColors 3>>setpagedevice"
+*CloseUI: *ColorModel
+*OpenUI *Resolution/Resolution: PickOne
+*DefaultResolution: 600dpi
+*Resolution 300dpi/300 DPI: "<</HWResolution [300 300]>>setpagedevice"
+*Resolution 600dpi/600 DPI: "<</HWResolution [600 600]>>setpagedevice"
+*CloseUI: *Resolution
+*cupsFilter: "application/vnd.cups-raster 0 hpcups"
+*End
