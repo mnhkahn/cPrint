@@ -56,7 +56,8 @@ object PrintDriverEngine {
 
     fun filterFor(family: PrinterDriverRouter.Family): DriverFilter = when (family) {
         PrinterDriverRouter.Family.ESCPR -> EscprFilter()
-        PrinterDriverRouter.Family.HPLIP, PrinterDriverRouter.Family.SPLIX -> CupsFilter()
+        PrinterDriverRouter.Family.HPLIP, PrinterDriverRouter.Family.SPLIX,
+        PrinterDriverRouter.Family.BRLASER -> CupsFilter()
         PrinterDriverRouter.Family.GUTENPRINT -> GutenprintFilter()
         PrinterDriverRouter.Family.ESCPOS -> EscPosFilter()
         PrinterDriverRouter.Family.ZPL -> ZplFilter()

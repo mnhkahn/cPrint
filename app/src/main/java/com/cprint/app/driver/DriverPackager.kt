@@ -29,13 +29,17 @@ object DriverPackager {
         val packName: String,   // server directory, e.g. "pack_drivers"
         val libId: String,      // e.g. "drv_escpr" — also the install dir name
         val version: String,    // e.g. "1.8.5"
-        val soName: String      // e.g. "libdrvescprJNI.so"
+        val soName: String,     // e.g. "libdrvescprJNI.so"
+        /** Bundled packs ship in assets/driver/packs/ and need no download. */
+        val bundled: Boolean = false
     )
 
     val DRV_ESCPR = DriverPack("pack_drivers", "drv_escpr", "1.8.5", "libdrvescprJNI.so")
     val DRV_GUTENPRINT = DriverPack("pack_drivers", "drv_gutenprint", "5.2.8-pre1s", "libdrvgutenprintJNI.so")
     val DRV_HPLIP = DriverPack("pack_drivers", "drv_hplip", "3.25.6", "libdrvhplipJNI.so")
     val DRV_SPLIX = DriverPack("pack_drivers", "drv_splix", "2.0.0s", "libdrvsplixJNI.so")
+    /** Our own brlaser build (GPL-2.0+, compiled from source) shipped inside the APK. */
+    val DRV_BRLASER = DriverPack("pack_drivers", "drv_brlaser", "6.2", "libdrvbrlaserJNI.so", bundled = true)
 
     fun installDir(context: Context, pack: DriverPack): File =
         File(context.filesDir, pack.libId)
@@ -62,11 +66,22 @@ object DriverPackager {
 
         val zipName = "pkg_${pack.libId}_${pack.version.replace('.', '_').replace('-', '_')}.zip"
         val zipFile = File(context.cacheDir, zipName)
-        download("$BASE_URL/${pack.packName}/$zipName", zipFile)
+        if (pack.bundled) {
+            context.assets.open("driver/packs/$zipName").use { input ->
+                FileOutputStream(zipFile).use { output -> input.copyTo(output, 64 * 1024) }
+            }
+        } else {
+            download("$BASE_URL/${pack.packName}/$zipName", zipFile)
+        }
 
         Timber.d("DriverPackager: installing ${pack.libId} from $zipName (${zipFile.length()} bytes)")
         val wantedExecEntries = abiExecEntries()
-        var execInstalled = false
+        var dataInstalled = false
+        // Packs can carry every ABI; extract only the best match for this device
+        // (zip entry order is arbitrary and must not decide which one wins).
+        var bestExecName: String? = null
+        var bestExecBytes: ByteArray? = null
+        var bestExecRank = Int.MAX_VALUE
 
         ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
             var entry = zis.nextEntry
@@ -75,12 +90,16 @@ object DriverPackager {
                 val bytes = zis.readBytes()
                 when {
                     name in wantedExecEntries -> {
-                        extractTarXz(bytes, dir) { fileName -> fileName.endsWith(".so") }
-                        execInstalled = true
-                        Timber.d("DriverPackager: extracted $name")
+                        val rank = wantedExecEntries.indexOf(name)
+                        if (rank < bestExecRank) {
+                            bestExecRank = rank
+                            bestExecName = name
+                            bestExecBytes = bytes
+                        }
                     }
                     name == "data.txz" || name == "data.tgz" -> {
                         extractTarXz(bytes, dir) { true }
+                        dataInstalled = true
                         Timber.d("DriverPackager: extracted $name")
                     }
                 }
@@ -88,9 +107,13 @@ object DriverPackager {
                 entry = zis.nextEntry
             }
         }
+        if (bestExecBytes != null) {
+            extractTarXz(bestExecBytes!!, dir) { fileName -> fileName.endsWith(".so") && !fileName.startsWith(".") }
+            Timber.d("DriverPackager: extracted $bestExecName")
+        }
         zipFile.delete()
 
-        if (!execInstalled || !so.exists()) {
+        if (bestExecBytes == null || !dataInstalled || !so.exists()) {
             throw IllegalStateException("Driver pack ${pack.libId} has no binary for ABI ${Build.SUPPORTED_ABIS.joinToString()}")
         }
         // Android refuses to dlopen writable libraries on newer releases.

@@ -91,6 +91,7 @@ class MainViewModel @Inject constructor(
         val catalog = DriverCatalog.load(appContext)
         val wanted = family?.uppercase(Locale.US)
         val (vendorId, deviceId) = when (wanted) {
+            "BRLASER" -> 0x04F9 to "MFG:Brother;MDL:HL-L2360D series;CMD:PJL,PCL;"
             "HPLIP" -> 0x03F0 to "MFG:Hewlett-Packard;MDL:HP LaserJet Pro M404;CMD:PCL,PCLXL;"
             "SPLIX" -> 0x04E8 to "MFG:Samsung;MDL:M2020 Series;CMD:SPL;"
             "GUTENPRINT" -> 0x04B8 to "MFG:EPSON;MDL:Stylus Photo R300;CMD:ESCPL2,BDC;"

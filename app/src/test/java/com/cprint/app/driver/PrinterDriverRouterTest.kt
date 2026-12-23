@@ -26,6 +26,10 @@ internal fun testCatalog(): DriverCatalog = DriverCatalog.load(
       ],
       "escpr":[
         {"name":"WF-7510 Series","id":"WF-7510 Series","manufacturer":"Epson"}
+      ],
+      "brlaser":[
+        {"name":"Brother HL-L2360D series","id":"brother-hl-l2360d-series","manufacturer":"Brother","mdl":"HL-L2360D series","cmd":"PJL,PCL","ppd":"generic-brother-mono.ppd"},
+        {"name":"Brother HL-1110 series","id":"brother-hl-1110-series","manufacturer":"Brother","mdl":"HL-1110 series","cmd":"PJL,PCL","ppd":"generic-brother-mono.ppd"}
       ]
     }}
     """
@@ -98,15 +102,27 @@ class PrinterDriverRouterTest {
         assertEquals("canon-ip4000", canon.modelId)
     }
 
-    @Test fun `reports unsupported instead of guessing when nothing matches`() {
+    @Test fun `routes Brother lasers to brlaser with the bundled pack`() {
         val route = PrinterDriverRouter.route(
             0x04F9,
-            PrinterDriverRouter.parseDeviceId("MFG:Brother;MDL:HL-L2350DW series;CMD:BRDLL,PCL;"),
+            PrinterDriverRouter.parseDeviceId("MFG:Brother;MDL:HL-L2360D series;CMD:PJL,PCL;"),
+            testCatalog()
+        )
+        assertEquals(PrinterDriverRouter.Family.BRLASER, route.family)
+        assertEquals(DriverPackager.DRV_BRLASER, route.pack)
+        assertTrue(route.ppd == null || route.ppd!!.endsWith(".ppd"))
+        assertTrue(route.score >= 100)
+    }
+
+    @Test fun `reports unsupported instead of guessing when nothing matches`() {
+        val route = PrinterDriverRouter.route(
+            0x0488,
+            PrinterDriverRouter.parseDeviceId("MFG:Pantum;MDL:P2500 series;CMD:GDI;"),
             testCatalog()
         )
         assertEquals(PrinterDriverRouter.Family.UNSUPPORTED, route.family)
         assertNull(route.pack)
-        assertTrue(route.reason.contains("Brother"))
+        assertTrue(route.reason.contains("Pantum"))
     }
 
     @Test fun `without a catalog the vendor heuristics still pick the family`() {

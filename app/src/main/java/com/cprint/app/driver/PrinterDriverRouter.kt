@@ -11,7 +11,7 @@ import java.util.Locale
  * depends on a hard-coded name.
  */
 object PrinterDriverRouter {
-    enum class Family { ESCPR, GUTENPRINT, HPLIP, SPLIX, ESCPOS, ZPL, UNSUPPORTED }
+    enum class Family { ESCPR, GUTENPRINT, HPLIP, SPLIX, ESCPOS, ZPL, BRLASER, UNSUPPORTED }
 
     data class Identity(
         val raw: String?,
@@ -56,6 +56,7 @@ object PrinterDriverRouter {
         val vendorKey = DriverCatalog.normalize(vendor)
         val isEpson = vendorId == EPSON_VID || vendorKey == "epson"
         val isHp = vendorId == HP_VID || vendorKey in setOf("hp", "hewlett packard", "apollo")
+        val isBrother = vendorId == BROTHER_VID || vendorKey == "brother"
         val isSamsungLike = vendorId == SAMSUNG_VID ||
             vendorKey in setOf("samsung", "xerox", "fuji xerox", "fujixerox", "dell", "dell inc", "toshiba", "lexmark")
 
@@ -95,6 +96,9 @@ object PrinterDriverRouter {
                 } else null
                 ?: match(Family.GUTENPRINT)
                 ?: unsupported("HP printer not in the hplip catalog and no PCL command reported")
+            isBrother -> match(Family.BRLASER)
+                ?: match(Family.GUTENPRINT) // Brother inkjets and legacy lasers
+                ?: unsupported("Brother printer not in any catalog")
             isSamsungLike -> match(Family.SPLIX)
                 ?: match(Family.GUTENPRINT)
                 ?: unsupported("$vendor printer not in any catalog")
@@ -110,6 +114,7 @@ object PrinterDriverRouter {
         Family.HPLIP -> DriverPackager.DRV_HPLIP
         Family.SPLIX -> DriverPackager.DRV_SPLIX
         Family.ESCPOS, Family.ZPL -> null // internal encoders, no download needed
+        Family.BRLASER -> DriverPackager.DRV_BRLASER
         Family.UNSUPPORTED -> null
     }
 
@@ -136,4 +141,5 @@ object PrinterDriverRouter {
     private const val HP_VID = 0x03F0
     private const val SAMSUNG_VID = 0x04E8
     private const val ZEBRA_VID = 0x0A5F
+    private const val BROTHER_VID = 0x04F9
 }

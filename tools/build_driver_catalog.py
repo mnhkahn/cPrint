@@ -98,6 +98,27 @@ def parse_gutenprint_xml(path: str, known_ids=None):
     return out
 
 
+def parse_brlaser_readme(path: str):
+    """brlaser's README lists one tested model per ' * <maker> <model>' line."""
+    out = []
+    for line in open(path, encoding="utf-8", errors="replace"):
+        line = line.strip()
+        if line.startswith("* "):
+            name = line[2:].strip()
+            if not name:
+                continue
+            maker = name.split(" ")[0]
+            out.append({
+                "name": name,
+                "id": name.lower().replace(" ", "-"),
+                "manufacturer": maker,
+                "mdl": name,
+                "cmd": "PJL,PCL",
+                "ppd": "generic-brother-mono.ppd",
+            })
+    return out
+
+
 def parse_escpr_so(path: str):
     """Model names are the ones libescpr accepts verbatim as the filter's model argument."""
     data = open(path, "rb").read()
@@ -121,6 +142,7 @@ def main():
     ap.add_argument("--gutenprint-xml")
     ap.add_argument("--gutenprint-so")
     ap.add_argument("--escpr-so")
+    ap.add_argument("--brlaser-readme")
     a = ap.parse_args()
 
     catalog = {"version": 1, "families": {}}
@@ -139,6 +161,8 @@ def main():
         catalog["families"]["gutenprint"] = parse_gutenprint_xml(a.gutenprint_xml, known)
     if a.escpr_so:
         catalog["families"]["escpr"] = [{"name": n, "id": n} for n in parse_escpr_so(a.escpr_so)]
+    if a.brlaser_readme:
+        catalog["families"]["brlaser"] = parse_brlaser_readme(a.brlaser_readme)
 
     os.makedirs(a.out, exist_ok=True)
     target = os.path.join(a.out, "driver_catalog.json")
