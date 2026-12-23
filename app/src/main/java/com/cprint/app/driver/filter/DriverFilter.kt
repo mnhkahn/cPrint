@@ -30,6 +30,12 @@ interface DriverFilter {
     /** The native filter's pipes. Only the stream named by the plan carries printer output. */
     class Io(val stdin: OutputStream, val stdout: InputStream, val stderr: InputStream)
 
+    /**
+     * True when the filter encodes bytes itself (thermal/label languages) and the
+     * engine must not spawn a native driver process; [Plan.argv][Plan] is ignored.
+     */
+    val internal: Boolean get() = false
+
     fun plan(library: File, route: Route, settings: PrintSettings): Plan
 
     /** Runs once the native filter is running, before the engine touches stdin for pages. */

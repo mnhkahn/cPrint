@@ -6,6 +6,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.cprint.app.data.local.RecentDocumentDao
+import com.cprint.app.docrender.DocxToPdf
 import com.cprint.app.data.model.entity.RecentDocumentEntity
 import com.cprint.app.domain.model.RecentDocument
 import com.cprint.app.domain.repository.DocumentInfo
@@ -82,14 +83,21 @@ class DocumentRepositoryImpl @Inject constructor(
                 return@withContext Result.success(saved.toDomainModel())
             }
             val info = getDocumentInfo(uri).getOrThrow()
-            val savedUri = if (store.hasPersistentReadAccess(uri)) uri else store.import(uri)
+            var savedUri = if (store.hasPersistentReadAccess(uri)) uri else store.import(uri)
+            var type = info.type
+            // Word documents are converted to PDF once at import, so preview,
+            // page ranges and printing all flow through the PDF pipeline.
+            if (isWordDocument(info.name, type)) {
+                savedUri = convertWordToPdf(savedUri, info.name)
+                type = "application/pdf"
+            }
             val previous = existing ?: recentDocumentDao.getDocumentByUri(savedUri.toString())
-            val pages = if (info.type == "application/pdf") getPdfPageCount(savedUri).getOrThrow() else 1
+            val pages = if (type == "application/pdf") getPdfPageCount(savedUri).getOrThrow() else 1
             val document = RecentDocumentEntity(
                 id = previous?.id ?: UUID.randomUUID().toString(),
-                name = info.name,
+                name = info.name.removeSuffix(".docx").removeSuffix(".doc") + ".pdf",
                 uri = savedUri.toString(),
-                type = info.type,
+                type = type,
                 size = context.contentResolver.openFileDescriptor(savedUri, "r")!!.use { it.statSize },
                 pageCount = pages,
                 thumbnailUri = previous?.thumbnailUri,
@@ -103,6 +111,20 @@ class DocumentRepositoryImpl @Inject constructor(
         } catch (error: Exception) {
             Result.failure(error)
         }
+    }
+
+    private fun isWordDocument(name: String, type: String): Boolean =
+        type in setOf(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/msword"
+        ) || name.endsWith(".docx", true)
+
+    private fun convertWordToPdf(source: Uri, name: String): Uri {
+        val target = File(context.cacheDir, "converted_${System.currentTimeMillis()}_${name.removeSuffix(".docx").removeSuffix(".doc").takeLast(60)}.pdf")
+        context.contentResolver.openInputStream(source)?.use { input ->
+            DocxToPdf.convertToFile(input, target)
+        } ?: throw IllegalStateException("无法读取 Word 文档")
+        return Uri.fromFile(target)
     }
 
     override suspend fun getDocumentInfo(uri: Uri): Result<DocumentInfo> {

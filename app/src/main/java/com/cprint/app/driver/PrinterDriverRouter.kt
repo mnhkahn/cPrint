@@ -11,7 +11,7 @@ import java.util.Locale
  * depends on a hard-coded name.
  */
 object PrinterDriverRouter {
-    enum class Family { ESCPR, GUTENPRINT, HPLIP, SPLIX, UNSUPPORTED }
+    enum class Family { ESCPR, GUTENPRINT, HPLIP, SPLIX, ESCPOS, ZPL, UNSUPPORTED }
 
     data class Identity(
         val raw: String?,
@@ -66,7 +66,22 @@ object PrinterDriverRouter {
         fun fallback(family: Family, modelId: String?, reason: String) =
             Route(family, packOf(family), modelId, null, null, reason, 0)
 
+        // Receipt/label printers advertise their language in CMD; label vendors by VID.
+        val commands = identity.commands
+        val wantsEscPos = commands.any { it.replace("-", "").replace(" ", "").replace("/", "") in setOf("ESCPOS", "ESCPOSP", "ESCP") }
+        val wantsZpl = commands.any { it.contains("ZPL") } || commands.any { it.contains("EPL") }
+        val isThermal = vendorKey in setOf("rongta", "xprinter", "gprinter", "hprt", "zics", "epos", "citizen", "bixolon", "posiflex", "fujitsu isotec", "woosim", "spinet", "winner", "custom")
+        val isZebra = vendorId == ZEBRA_VID || vendorKey == "zebra"
+
         return when {
+            wantsEscPos || (isThermal && !wantsZpl && model != null && !model.contains("TM-", true)) -> Route(
+                Family.ESCPOS, null, model, null, null,
+                "IEEE-1284 advertises ESC/POS or a thermal vendor", 0
+            )
+            wantsZpl || isZebra -> Route(
+                Family.ZPL, null, model, null, null,
+                "IEEE-1284 advertises ZPL/EPL or a Zebra vendor", 0
+            )
             isEpson -> match(Family.ESCPR)
                 ?: match(Family.GUTENPRINT)
                 ?: epsonModelId(model)?.let { fallback(Family.ESCPR, it, "Epson printer not in any catalog; trying escpr with the IEEE-1284 model") }
@@ -94,6 +109,7 @@ object PrinterDriverRouter {
         Family.GUTENPRINT -> DriverPackager.DRV_GUTENPRINT
         Family.HPLIP -> DriverPackager.DRV_HPLIP
         Family.SPLIX -> DriverPackager.DRV_SPLIX
+        Family.ESCPOS, Family.ZPL -> null // internal encoders, no download needed
         Family.UNSUPPORTED -> null
     }
 
@@ -119,4 +135,5 @@ object PrinterDriverRouter {
     private const val EPSON_VID = 0x04B8
     private const val HP_VID = 0x03F0
     private const val SAMSUNG_VID = 0x04E8
+    private const val ZEBRA_VID = 0x0A5F
 }

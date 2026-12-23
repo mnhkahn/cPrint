@@ -160,10 +160,28 @@ class UsbTransferTest {
         }
     }
 
-    @Test fun `queue failure disconnects stale connection`() {
+    @Test fun `queue failure falls back to the synchronous transfer`() {
         val request = mock<UsbRequest>()
         whenever(request.initialize(connection, endpoint)).thenReturn(true)
         whenever(request.queue(any<ByteBuffer>())).thenReturn(false)
+        val data = byteArrayOf(1, 2, 3)
+        whenever(connection.bulkTransfer(eq(endpoint), any(), any(), any(), any())).thenReturn(3)
+
+        val confirmed = mutableListOf<Int>()
+        UsbPrintTransfer(connection, endpoint, { true }, { fail("unexpected disconnect") }, request)
+            .send(data, 1, {}, {}, confirmed::add)
+
+        assertEquals(listOf(3), confirmed)
+        verify(request, times(1)).queue(any<ByteBuffer>())
+        verify(connection, times(1)).bulkTransfer(eq(endpoint), any(), any(), any(), any())
+        verifyNoMoreInteractions(connection)
+    }
+
+    @Test fun `synchronous fallback failure disconnects the stale connection`() {
+        val request = mock<UsbRequest>()
+        whenever(request.initialize(connection, endpoint)).thenReturn(true)
+        whenever(request.queue(any<ByteBuffer>())).thenReturn(false)
+        whenever(connection.bulkTransfer(eq(endpoint), any(), any(), any(), any())).thenReturn(0)
         var disconnected = false
 
         val error = assertThrows(IOException::class.java) {
@@ -171,7 +189,7 @@ class UsbTransferTest {
                 .send(byteArrayOf(1, 2, 3), 1, {}, {}, { fail("unexpected progress") })
         }
 
-        assertTrue(error.message.orEmpty().contains("无法提交写入"))
+        assertTrue(error.message.orEmpty().contains("同步写入失败"))
         assertTrue(disconnected)
         verify(request).close()
     }

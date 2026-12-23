@@ -15,7 +15,9 @@ import com.cprint.app.domain.model.Orientation
 import com.cprint.app.domain.model.PrintSettings
 import com.cprint.app.driver.filter.CupsFilter
 import com.cprint.app.driver.filter.DriverFilter
+import com.cprint.app.driver.filter.EscPosFilter
 import com.cprint.app.driver.filter.EscprFilter
+import com.cprint.app.driver.filter.ZplFilter
 import com.cprint.app.driver.filter.GutenprintFilter
 import timber.log.Timber
 import java.io.BufferedOutputStream
@@ -56,6 +58,8 @@ object PrintDriverEngine {
         PrinterDriverRouter.Family.ESCPR -> EscprFilter()
         PrinterDriverRouter.Family.HPLIP, PrinterDriverRouter.Family.SPLIX -> CupsFilter()
         PrinterDriverRouter.Family.GUTENPRINT -> GutenprintFilter()
+        PrinterDriverRouter.Family.ESCPOS -> EscPosFilter()
+        PrinterDriverRouter.Family.ZPL -> ZplFilter()
         PrinterDriverRouter.Family.UNSUPPORTED -> throw IllegalStateException("没有可用于这台打印机的驱动")
     }
 
@@ -162,12 +166,22 @@ object PrintDriverEngine {
         route: PrinterDriverRouter.Route,
         renderPage: suspend (index: Int, widthPx: Int, heightPx: Int) -> Bitmap
     ): DriverOutput = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val pack = route.pack ?: throw IllegalStateException("没有可用于这台打印机的驱动: ${route.reason}")
-        val so = DriverPackager.ensureInstalled(context, pack)
         val filter = filterFor(route.family)
-        val plan = filter.plan(so, route, settings)
-        Timber.d("Engine: ${route.family} argv=${plan.argv.drop(1).joinToString(" ")} dpi=${plan.dpiX}x${plan.dpiY} page=${plan.widthPx}x${plan.heightPx}")
+        val plan = if (filter.internal) {
+            // Thermal/label encoders produce the byte stream in-process; no pack or process.
+            filter.plan(File("/dev/null"), route, settings)
+        } else {
+            val pack = route.pack ?: throw IllegalStateException("没有可用于这台打印机的驱动: ${route.reason}")
+            val so = DriverPackager.ensureInstalled(context, pack)
+            filter.plan(so, route, settings)
+        }
+        Timber.d("Engine: ${route.family} dpi=${plan.dpiX}x${plan.dpiY} page=${plan.widthPx}x${plan.heightPx}")
+        if (filter.internal) {
+            return@withContext renderInternal(filter, plan, pageCount, route, renderPage)
+        }
 
+        val so = route.pack?.let { DriverPackager.ensureInstalled(context, it) }
+            ?: throw IllegalStateException("没有可用于这台打印机的驱动: ${route.reason}")
         val session = NativeDriver.start(so, plan.argv, plan.env)
         val output = ByteArrayOutputStream()
         val diagnostics = StringBuilder()
@@ -249,6 +263,34 @@ object PrintDriverEngine {
             try { session.closeStdin() } catch (_: Exception) {}
             session.destroy()
         }
+    }
+
+    /** In-process encoding path for thermal/label languages: no native process, no pipes. */
+    private suspend fun renderInternal(
+        filter: DriverFilter,
+        plan: DriverFilter.Plan,
+        pageCount: Int,
+        route: PrinterDriverRouter.Route,
+        renderPage: suspend (index: Int, widthPx: Int, heightPx: Int) -> Bitmap
+    ): DriverOutput {
+        val output = ByteArrayOutputStream(1 * 1024 * 1024)
+        val stdin = BufferedOutputStream(output, 256 * 1024)
+        val io = DriverFilter.Io(stdin, java.io.ByteArrayInputStream(ByteArray(0)), java.io.ByteArrayInputStream(ByteArray(0)))
+        filter.start(io, plan)
+        for (index in 0 until pageCount) {
+            val bitmap = renderPage(index, plan.widthPx, plan.heightPx)
+            try {
+                filter.writePage(bitmap, io, plan, index)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        filter.finish(io, plan)
+        stdin.flush()
+        val bytes = output.toByteArray()
+        if (bytes.isEmpty()) throw IllegalStateException("${route.family} 没有生成打印数据")
+        Timber.d("Engine: ${route.family} produced ${bytes.size} bytes for $pageCount page(s) (internal)")
+        return DriverOutput(bytes, "", 0, route.family)
     }
 
     private fun blankRaster(widthPx: Int, heightPx: Int): Bitmap =
