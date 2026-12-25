@@ -115,7 +115,7 @@ class AppAnalytics internal constructor(private val sink: (String, Bundle) -> Un
 }
 
 enum class DocumentSource(val value: String) {
-    FILE_PICKER("file_picker"), SHARE("share"), OPEN_WITH("open_with"), RECENT("recent"), UNKNOWN("unknown")
+    FILE_PICKER("file_picker"), SHARE("share"), OPEN_WITH("open_with"), RECENT("recent"), SYSTEM_PRINT("system_print"), UNKNOWN("unknown")
 }
 enum class PrintSource(val value: String) { APP("app"), SYSTEM("system") }
 

@@ -74,6 +74,32 @@ class PrinterDiscoveryTest {
         assertNotNull(session.printers.single().capabilities)
     }
 
+    @Test fun `usb productName takes precedence over generic vendor fallback`() {
+        whenever(device.manufacturerName).thenReturn("Epson")
+        whenever(device.productName).thenReturn("L3250 Series")
+        val session = newSession()
+        session.onStartPrinterDiscovery(mutableListOf())
+        assertEquals("Epson L3250 Series", session.printers.single().name)
+    }
+
+    @Test fun `disconnected printer retains previously discovered model name`() {
+        whenever(device.manufacturerName).thenReturn("Brother")
+        whenever(device.productName).thenReturn("Brother HL-1210W")
+        whenever(device.vendorId).thenReturn(0x04F9)
+        whenever(device.productId).thenReturn(0x9999)
+        val first = newSession()
+        first.onStartPrinterDiscovery(mutableListOf())
+        val id = first.printers.single().id
+        assertEquals("Brother HL-1210W", first.printers.single().name)
+
+        whenever(manager.deviceList).thenReturn(hashMapOf())
+        val second = newSession()
+        second.onStartPrinterStateTracking(id)
+        val unavailable = second.printers.single()
+        assertEquals(PrinterInfo.STATUS_UNAVAILABLE, unavailable.status)
+        assertEquals("Brother HL-1210W", unavailable.name)
+    }
+
     @Test fun `validation resolves saved legacy printer after reconnect`() {
         val oldId = service.generatePrinterId("1208:2217:/dev/bus/usb/001/001")
         val session = newSession()

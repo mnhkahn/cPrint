@@ -19,7 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.cprint.app.domain.model.PrintSettings
 import com.cprint.app.presentation.theme.CPrintTheme
+import com.google.gson.Gson
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -54,24 +56,7 @@ class PrintPreviewActivity : ComponentActivity() {
             finish()
             return
         }
-        documentUri?.let { uriString ->
-            try {
-                // Try to take persistable permission if available
-                val uri = Uri.parse(uriString)
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-                Timber.d("Got persistable permission in PrintPreviewActivity for: $uriString")
-            } catch (e: Exception) {
-                // Permission might not be grantable, log but continue
-                Timber.w("Could not take persistable permission in PrintPreviewActivity: ${e.message}")
-            }
-            val source = com.cprint.app.analytics.DocumentSource.values().firstOrNull {
-                it.name == intent.getStringExtra("document_source")
-            } ?: com.cprint.app.analytics.DocumentSource.UNKNOWN
-            viewModel.loadDocument(uriString, source)
-        }
+        handlePreviewIntent(intent)
 
         // Observe for print completion
         lifecycleScope.launch {
@@ -119,8 +104,38 @@ class PrintPreviewActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePreviewIntent(intent)
+    }
+
+    private fun handlePreviewIntent(intent: Intent) {
+        val uriString = intent.getStringExtra(EXTRA_DOCUMENT_URI)?.takeIf { it.isNotBlank() } ?: return
+        try {
+            val uri = Uri.parse(uriString)
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            Timber.d("Got persistable permission in PrintPreviewActivity for: $uriString")
+        } catch (e: Exception) {
+            Timber.w("Could not take persistable permission in PrintPreviewActivity: ${e.message}")
+        }
+        intent.getStringExtra(EXTRA_INITIAL_SETTINGS)?.let { json ->
+            runCatching { Gson().fromJson(json, PrintSettings::class.java) }
+                .getOrNull()
+                ?.let(viewModel::updatePrintSettings)
+        }
+        val source = com.cprint.app.analytics.DocumentSource.values().firstOrNull {
+            it.name == intent.getStringExtra("document_source")
+        } ?: com.cprint.app.analytics.DocumentSource.UNKNOWN
+        viewModel.loadDocument(uriString, source)
+    }
+
     companion object {
         const val EXTRA_DOCUMENT_URI = "document_uri"
+        const val EXTRA_INITIAL_SETTINGS = "initial_settings"
 
         // Both activities run under the same UID. Re-granting an expired
         // external URI makes startActivity throw before preview can show an error.

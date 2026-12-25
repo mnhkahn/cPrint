@@ -120,10 +120,18 @@ object KnownPrinters {
     )
 
     /**
+     * Find printer info by exact VID/PID (excluding generic 0x0000 vendor fallbacks)
+     */
+    fun findExactPrinter(vendorId: Int, productId: Int): PrinterInfo? {
+        if (productId == 0x0000) return null
+        return KNOWN_PRINTERS.find { it.vendorId == vendorId && it.productId == productId }
+    }
+
+    /**
      * Find printer info by VID/PID
      */
     fun findPrinter(vendorId: Int, productId: Int): PrinterInfo? {
-        return KNOWN_PRINTERS.find { it.vendorId == vendorId && it.productId == productId }
+        return findExactPrinter(vendorId, productId)
             ?: KNOWN_PRINTERS.find { it.vendorId == vendorId && it.productId == 0x0000 }
     }
 }

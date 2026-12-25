@@ -127,6 +127,30 @@ object UsbUtils {
             .takeIf { it.isNotBlank() }
     }
 
+    /** Extracts a human-readable "Manufacturer Model" from an IEEE-1284 Device ID string. */
+    fun parseIeee1284ModelName(deviceId: String): String? {
+        var manufacturer: String? = null
+        var model: String? = null
+        for (segment in deviceId.split(';')) {
+            val colonIndex = segment.indexOf(':')
+            if (colonIndex <= 0) continue
+            val key = segment.substring(0, colonIndex).trim().uppercase()
+            val value = segment.substring(colonIndex + 1).trim()
+            if (value.isBlank()) continue
+            when (key) {
+                "MFG", "MANUFACTURER" -> if (manufacturer == null) manufacturer = value
+                "MDL", "MODEL" -> if (model == null) model = value
+            }
+        }
+        val cleanModel = model?.takeIf { it.isNotBlank() } ?: return null
+        val cleanMfg = manufacturer?.takeIf { it.isNotBlank() }
+        return when {
+            cleanMfg == null -> cleanModel
+            cleanModel.startsWith(cleanMfg, ignoreCase = true) -> cleanModel
+            else -> "$cleanMfg $cleanModel"
+        }
+    }
+
     private const val USB_RECIP_INTERFACE = 0x01
 
     /**

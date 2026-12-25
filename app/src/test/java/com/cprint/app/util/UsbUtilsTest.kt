@@ -89,4 +89,21 @@ class UsbUtilsTest {
         val result = UsbUtils.getPrinterInterface(device)
         assertNull(result)
     }
+
+    @Test
+    fun `parseIeee1284ModelName combines manufacturer and model`() {
+        val deviceId = "MFG:EPSON;CMD:ESCPL2,BDC;MDL:L3110 Series;CLS:PRINTER;"
+        assertEquals("EPSON L3110 Series", UsbUtils.parseIeee1284ModelName(deviceId))
+    }
+
+    @Test
+    fun `parseIeee1284ModelName avoids duplicating manufacturer prefix`() {
+        val deviceId = "MANUFACTURER:HP;MODEL:HP LaserJet Pro M404dn;CLS:PRINTER;"
+        assertEquals("HP LaserJet Pro M404dn", UsbUtils.parseIeee1284ModelName(deviceId))
+    }
+
+    @Test
+    fun `parseIeee1284ModelName returns null when model is missing`() {
+        assertNull(UsbUtils.parseIeee1284ModelName("MFG:Canon;CLS:PRINTER;"))
+    }
 }

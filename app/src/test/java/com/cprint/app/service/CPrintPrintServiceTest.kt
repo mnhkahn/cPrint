@@ -75,8 +75,6 @@ class CPrintPrintServiceTest {
 
         verify(job).start()
         verify(job).fail("The system print document is unavailable")
-        verify(service.executionGuard).acquire(service, 1002)
-        verify(protection).close()
         verify(job, never()).complete()
         verifyNoInteractions(usb)
     }

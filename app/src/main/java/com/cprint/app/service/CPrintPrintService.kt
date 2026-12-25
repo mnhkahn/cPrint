@@ -1,5 +1,10 @@
 package com.cprint.app.service
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
 import android.graphics.pdf.PdfRenderer
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
@@ -13,7 +18,10 @@ import android.print.PrinterId
 import android.printservice.PrintJob
 import android.printservice.PrintService
 import android.printservice.PrinterDiscoverySession
+import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
+import com.cprint.app.R
+import com.cprint.app.analytics.DocumentSource
 import com.cprint.app.domain.model.ColorMode
 import com.cprint.app.domain.model.DuplexMode
 import com.cprint.app.domain.model.KnownPrinters
@@ -24,6 +32,9 @@ import com.cprint.app.domain.model.PrintQuality
 import com.cprint.app.domain.model.PrintSettings
 import com.cprint.app.domain.repository.UsbPrintRepository
 import com.cprint.app.domain.usecase.print.CreatePrintJobUseCase
+import com.cprint.app.presentation.preview.PrintPreviewActivity
+import com.cprint.app.util.UsbUtils
+import com.google.gson.Gson
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import java.io.FileOutputStream
@@ -113,23 +124,24 @@ class CPrintPrintService : PrintService() {
     }
 
     private suspend fun processPrintJob(systemJob: PrintJob) {
-        var cachedPdf: File? = null
-        var protection: AutoCloseable? = null
+        var savedPdf: File? = null
         try {
             if (!systemJob.isQueued || !systemJob.start()) return
 
-            protection = executionGuard.acquire(this, 1002)
             val info = systemJob.info
+            val docName = info.label.ifBlank { "document.pdf" }
             // Obtain the descriptor on Main, but consume its pipe on IO.
             val data = checkNotNull(systemJob.document.data) { "The system print document is unavailable" }
-            val pageCount = ParcelFileDescriptor.AutoCloseInputStream(data).use { input ->
-                val file = File.createTempFile("system-print-", ".pdf", cacheDir)
-                cachedPdf = file
-                withContext(Dispatchers.IO) {
-                    FileOutputStream(file).use { destination -> input.copyTo(destination) }
-                    check(file.length() > 0L) { "The system print document is empty" }
-                    getPdfPageCount(file)
+            val file = withContext(Dispatchers.IO) {
+                pruneOldSystemPrintFiles()
+                val target = createSystemPrintFile(docName)
+                savedPdf = target
+                ParcelFileDescriptor.AutoCloseInputStream(data).use { input ->
+                    FileOutputStream(target).use { destination -> input.copyTo(destination) }
                 }
+                check(target.length() > 0L) { "The system print document is empty" }
+                getPdfPageCount(target)
+                target
             }
             val settings = info.attributes.toPrintSettings().copy(
                 copies = info.copies.coerceAtLeast(1),
@@ -138,46 +150,89 @@ class CPrintPrintService : PrintService() {
             val documentUri = FileProvider.getUriForFile(
                 this,
                 "$packageName.fileprovider",
-                checkNotNull(cachedPdf)
-            )
+                file
+            ).toString()
 
-            val progressJob = serviceScope.launch {
-                usbPrintRepository.getPrintProgress().collectLatest { progress ->
-                    if (systemJob.isStarted) systemJob.setProgress(progress.coerceIn(0, 100) / 100f)
-                }
+            val previewIntent = PrintPreviewActivity.createIntent(this, documentUri).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+                putExtra("document_source", DocumentSource.SYSTEM_PRINT.name)
+                putExtra(PrintPreviewActivity.EXTRA_INITIAL_SETTINGS, Gson().toJson(settings))
             }
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    createPrintJob(
-                        documentName = info.label.ifBlank { "document.pdf" },
-                        documentUri = documentUri.toString(),
-                        documentType = PDF_MIME_TYPE,
-                        totalPages = pageCount,
-                        settings = settings,
-                        source = com.cprint.app.analytics.PrintSource.SYSTEM
-                    )
-                }
-                if (result.isSuccess && !systemJob.isCancelled) {
-                    systemJob.setProgress(1f)
-                    systemJob.complete()
-                } else if (!systemJob.isCancelled) {
-                    systemJob.fail(result.exceptionOrNull()?.message ?: "Failed to print the document")
-                }
-            } finally {
-                progressJob.cancel()
+            postHandoffNotification(docName, previewIntent)
+            runCatching { startActivity(previewIntent) }
+                .onFailure { Timber.w(it, "Unable to launch preview directly from background print service") }
+
+            if (!systemJob.isCancelled) {
+                systemJob.setProgress(1f)
+                systemJob.complete()
             }
         } catch (error: CancellationException) {
+            savedPdf?.delete()
             systemJob.cancel()
             throw error
         } catch (error: Exception) {
+            savedPdf?.delete()
             Timber.e(error, "System print job failed")
             if (!systemJob.isCancelled) {
                 systemJob.fail(error.message ?: "Unable to process print job")
             }
-        } finally {
-            cachedPdf?.delete()
-            protection?.close()
         }
+    }
+
+    private fun createSystemPrintFile(label: String): File {
+        val dir = File(filesDir, SYSTEM_PRINT_DIR).apply { mkdirs() }
+        val sanitized = label.replace(Regex("[^A-Za-z0-9._\\-\\u4e00-\\u9fa5]"), "_")
+            .trim('_')
+            .ifBlank { "document" }
+        val base = if (sanitized.endsWith(".pdf", ignoreCase = true)) {
+            sanitized.dropLast(4)
+        } else {
+            sanitized
+        }.take(48)
+        return File(dir, "${base}-${System.currentTimeMillis()}.pdf")
+    }
+
+    private fun pruneOldSystemPrintFiles() {
+        val dir = File(filesDir, SYSTEM_PRINT_DIR)
+        val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: return
+        val cutoff = System.currentTimeMillis() - SYSTEM_PRINT_RETENTION_MS
+        files.forEachIndexed { index, file ->
+            if (index >= MAX_SYSTEM_PRINT_FILES || file.lastModified() < cutoff) {
+                file.delete()
+            }
+        }
+    }
+
+    private fun postHandoffNotification(documentName: String, previewIntent: Intent) {
+        runCatching {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    HANDOFF_CHANNEL_ID,
+                    "系统打印预览提醒",
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+            )
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                documentName.hashCode(),
+                previewIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, HANDOFF_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_print)
+                .setContentTitle("已接收打印文档，点击预览并打印")
+                .setContentText(documentName)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            manager.notify(HANDOFF_NOTIFICATION_ID, notification)
+        }.onFailure { Timber.w(it, "Failed to post system print handoff notification") }
     }
 
     private fun getPdfPageCount(file: File): Int =
@@ -232,7 +287,7 @@ class CPrintPrintService : PrintService() {
         private fun updateRequestedPrinters(ids: List<PrinterId>) {
             val available = discoverPrinters(ids).filter { it.id in ids }
             val unavailable = ids.filter { id -> available.none { it.id == id } }.map { id ->
-                PrinterInfo.Builder(id, "USB printer", PrinterInfo.STATUS_UNAVAILABLE)
+                PrinterInfo.Builder(id, resolveUnavailablePrinterName(id), PrinterInfo.STATUS_UNAVAILABLE)
                     .setDescription("Printer disconnected; reconnect USB")
                     .setCapabilities(buildCapabilities(id))
                     .build()
@@ -260,9 +315,7 @@ class CPrintPrintService : PrintService() {
                 }
                 val localId = if (sameModelCount == 1) baseId else "$baseId:${device.deviceName}"
                 val printerId = printerIdByLocalId.getOrPut(localId) { generatePrinterId(localId) }
-                val model = KnownPrinters.findPrinter(device.vendorId, device.productId)
-                val name = model?.let { "${it.manufacturer} ${it.model}" }
-                    ?: (runCatching { device.productName }.getOrNull() ?: "USB printer")
+                val name = resolvePrinterName(usbManager, device, baseId)
                 // A physically attached printer must remain selectable. Reporting it
                 // as STATUS_UNAVAILABLE when USB permission has not yet been
                 // granted makes Android render it in the list but disable taps,
@@ -317,7 +370,87 @@ class CPrintPrintService : PrintService() {
             )
             .build()
 
+    private fun resolvePrinterName(usbManager: UsbManager, device: UsbDevice, baseId: String): String {
+        KnownPrinters.findExactPrinter(device.vendorId, device.productId)?.let { exact ->
+            return "${exact.manufacturer} ${exact.model}".also { cachePrinterName(baseId, it) }
+        }
+        val usbDisplayName = buildUsbDisplayName(
+            runCatching { device.manufacturerName }.getOrNull(),
+            runCatching { device.productName }.getOrNull()
+        )
+        if (usbDisplayName != null) {
+            return usbDisplayName.also { cachePrinterName(baseId, it) }
+        }
+        getCachedPrinterName(baseId)?.let { return it }
+        if (runCatching { usbManager.hasPermission(device) }.getOrDefault(false)) {
+            val ieeeName = runCatching {
+                usbManager.openDevice(device)?.let { conn ->
+                    try {
+                        UsbUtils.readIeee1284DeviceId(device, conn)?.let(UsbUtils::parseIeee1284ModelName)
+                    } finally {
+                        conn.close()
+                    }
+                }
+            }.getOrNull()
+            if (!ieeeName.isNullOrBlank()) {
+                return ieeeName.also { cachePrinterName(baseId, it) }
+            }
+        }
+        KnownPrinters.findPrinter(device.vendorId, device.productId)?.let { fallback ->
+            return "${fallback.manufacturer} ${fallback.model}".also { cachePrinterName(baseId, it) }
+        }
+        return GENERIC_PRINTER_NAME
+    }
+
+    private fun buildUsbDisplayName(manufacturer: String?, product: String?): String? {
+        val cleanProduct = product?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val cleanManufacturer = manufacturer?.trim()?.takeIf { it.isNotBlank() }
+        return when {
+            cleanManufacturer == null -> cleanProduct
+            cleanProduct.startsWith(cleanManufacturer, ignoreCase = true) -> cleanProduct
+            else -> "$cleanManufacturer $cleanProduct"
+        }
+    }
+
+    private fun resolveUnavailablePrinterName(printerId: PrinterId): String {
+        val parts = printerId.localId.split(":")
+        if (parts.size >= 2) {
+            val vid = parts[0].toIntOrNull()
+            val pid = parts[1].toIntOrNull()
+            if (vid != null && pid != null) {
+                val baseId = "$vid:$pid"
+                getCachedPrinterName(baseId)?.let { return it }
+                KnownPrinters.findExactPrinter(vid, pid)?.let { return "${it.manufacturer} ${it.model}" }
+                KnownPrinters.findPrinter(vid, pid)?.let { return "${it.manufacturer} ${it.model}" }
+            }
+        }
+        return GENERIC_PRINTER_NAME
+    }
+
+    private fun cachePrinterName(baseId: String, name: String) {
+        if (name.isBlank() || name == GENERIC_PRINTER_NAME) return
+        runCatching {
+            getSharedPreferences(PRINTER_NAMES_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(baseId, name)
+                .apply()
+        }
+    }
+
+    private fun getCachedPrinterName(baseId: String): String? =
+        runCatching {
+            getSharedPreferences(PRINTER_NAMES_PREFS, Context.MODE_PRIVATE)
+                .getString(baseId, null)
+                ?.takeIf { it.isNotBlank() && it != GENERIC_PRINTER_NAME }
+        }.getOrNull()
+
     private companion object {
-        const val PDF_MIME_TYPE = "application/pdf"
+        const val GENERIC_PRINTER_NAME = "USB printer"
+        const val PRINTER_NAMES_PREFS = "cprint_printer_names"
+        const val SYSTEM_PRINT_DIR = "system-print-jobs"
+        const val MAX_SYSTEM_PRINT_FILES = 15
+        const val SYSTEM_PRINT_RETENTION_MS = 24 * 60 * 60 * 1000L
+        const val HANDOFF_CHANNEL_ID = "system_print_handoff_channel"
+        const val HANDOFF_NOTIFICATION_ID = 1003
     }
 }
