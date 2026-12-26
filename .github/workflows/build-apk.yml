@@ -26,15 +26,15 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install Android native build tools
-        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.3.11579264"
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;26.3.11579264"
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assemblePgyerDebug --no-daemon
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
           name: cprint-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/pgyer/debug/app-pgyer-debug.apk
           if-no-files-found: error
           retention-days: 30

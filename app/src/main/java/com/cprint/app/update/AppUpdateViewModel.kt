@@ -33,9 +33,14 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
     private var running = false
     private val apk: File get() = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "app-update.apk")
 
-    init { checkForUpdate() }
+    init {
+        if (BuildConfig.ENABLE_IN_APP_UPDATE) {
+            checkForUpdate()
+        }
+    }
 
     fun checkForUpdate(userInitiated: Boolean = false) {
+        if (!BuildConfig.ENABLE_IN_APP_UPDATE) return
         if (running) return
         running = true
         viewModelScope.launch {

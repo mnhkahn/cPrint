@@ -22,12 +22,12 @@ fun versionCodeFor(version: String): Int {
 
 android {
     namespace = "com.cprint.app"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.cprint.app"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = releaseVersion?.let(::versionCodeFor) ?: 5
         versionName = releaseVersion ?: "1.0.5"
 
@@ -37,6 +37,20 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("pgyer") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_IN_APP_UPDATE", "true")
+            buildConfigField("String", "DISTRIBUTION_CHANNEL", "\"pgyer\"")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_IN_APP_UPDATE", "false")
+            buildConfigField("String", "DISTRIBUTION_CHANNEL", "\"play\"")
         }
     }
 

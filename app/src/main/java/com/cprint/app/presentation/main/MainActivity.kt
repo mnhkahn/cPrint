@@ -193,7 +193,11 @@ class MainActivity : ComponentActivity() {
                         onSelectDocument = { openDocumentLauncher.launch(arrayOf("*/*")) },
                         onOpenSettings = { openPrintSettings() },
                         onOpenQueue = { openPrintQueue() },
-                        updateAction = { AppUpdateAction(updater) },
+                        updateAction = {
+                            if (com.cprint.app.BuildConfig.ENABLE_IN_APP_UPDATE) {
+                                AppUpdateAction(updater)
+                            }
+                        },
                         onDocumentSelected = { document -> openPrintPreview(document.uri) }
                     )
                 }

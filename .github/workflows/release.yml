@@ -45,7 +45,7 @@ jobs:
           fi
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Install Android native build tools
-        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.3.11579264"
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;26.3.11579264"
       - name: Restore release signing key
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -61,8 +61,8 @@ jobs:
             echo "RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS"
             echo "CPRINT_RELEASE_STORE_PASSWORD=$CPRINT_RELEASE_STORE_PASSWORD"
           } >> "$GITHUB_ENV"
-      - name: Build signed release APK
-        run: ./gradlew assembleRelease --no-daemon -PreleaseVersion="${{ steps.version.outputs.value }}"
+      - name: Build signed release APK (PGYER) and AAB (Google Play)
+        run: ./gradlew assemblePgyerRelease bundlePlayRelease --no-daemon -PreleaseVersion="${{ steps.version.outputs.value }}"
       - name: Generate release notes with git-chglog
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -96,8 +96,8 @@ jobs:
             --form-string "key=$KEY" \
             --form-string "signature=$SIGNATURE" \
             --form-string "x-cos-security-token=$SECURITY_TOKEN" \
-            --form-string "x-cos-meta-file-name=app-release.apk" \
-            --form "file=@app/build/outputs/apk/release/app-release.apk"
+            --form-string "x-cos-meta-file-name=app-pgyer-release.apk" \
+            --form "file=@app/build/outputs/apk/pgyer/release/app-pgyer-release.apk"
       - name: Wait for PGYER publication
         id: pgyer
         env:
@@ -135,7 +135,7 @@ jobs:
           PGYER_URL: ${{ steps.pgyer.outputs.download_url }}
         run: |
           { cat release-notes.md; echo; echo "下载：$PGYER_URL"; } > github-release-notes.md
-          gh release create "$VERSION" app/build/outputs/apk/release/app-release.apk --repo "$GITHUB_REPOSITORY" --title "$VERSION" --notes-file github-release-notes.md
+          gh release create "$VERSION" app/build/outputs/apk/pgyer/release/app-pgyer-release.apk app/build/outputs/bundle/playRelease/app-play-release.aab --repo "$GITHUB_REPOSITORY" --title "$VERSION" --notes-file github-release-notes.md
       - name: Notify Lark about a failed release
         if: failure()
         env:
