@@ -86,7 +86,7 @@ class PrintPreviewActivity : ComponentActivity() {
                     PrintPreviewScreen(
                         viewModel = viewModel,
                         onBackClick = { finish() },
-                        onSelectDocument = { reselectDocument.launch(arrayOf("application/pdf", "image/*")) },
+                        onSelectDocument = { reselectDocument.launch(com.cprint.app.docrender.WordFormatSupport.PICKER_MIME_TYPES) },
                         onPrintClick = {
                             val state = uiState
                             if (state is PrintPreviewUiState.Success) {

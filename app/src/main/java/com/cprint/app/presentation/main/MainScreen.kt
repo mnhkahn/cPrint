@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.RestorePage
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -200,7 +201,7 @@ private fun MainContent(
         }
 
         item {
-            Text("打开或预览不会计为打印；打印任务请查看右上角的打印历史。",
+            Text("支持直接查看 Word（.docx / .doc / .rtf / .odt）、PDF 和图片，查看后可按需打印。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -367,14 +368,22 @@ private fun DocumentItem(
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val icon = when {
+                document.isWord() -> Icons.Outlined.Description
+                document.isPdf() -> Icons.Outlined.PictureAsPdf
+                document.isImage() -> Icons.Outlined.Image
+                else -> Icons.Outlined.Description
+            }
+            val iconTint = when {
+                document.isWord() -> Color(0xFF2B579A)
+                document.isPdf() -> Color(0xFFD32F2F)
+                else -> MaterialTheme.colorScheme.primary
+            }
             Icon(
-                imageVector = if (document.isPdf())
-                    Icons.Outlined.PictureAsPdf
-                else
-                    Icons.Outlined.Description,
+                imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(40.dp),
-                tint = MaterialTheme.colorScheme.primary
+                tint = iconTint
             )
 
             Spacer(modifier = Modifier.width(16.dp))
@@ -386,8 +395,13 @@ private fun DocumentItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val extTag = document.getFileExtension().uppercase().takeIf { it.isNotEmpty() }
+                val meta = buildString {
+                    if (extTag != null) append("$extTag • ")
+                    append("${document.pageCount} ${stringResource(R.string.pages)} • ${document.getFormattedSize()}")
+                }
                 Text(
-                    text = "${document.pageCount} ${stringResource(R.string.pages)} • ${document.getFormattedSize()}",
+                    text = meta,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

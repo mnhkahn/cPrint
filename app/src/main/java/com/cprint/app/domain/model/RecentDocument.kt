@@ -25,9 +25,14 @@ data class RecentDocument(
     }
 
     /**
+     * Check if document is a Word-series document (.docx, .doc, .docm, .dotx, .rtf, .odt)
+     */
+    fun isWord(): Boolean = com.cprint.app.docrender.WordFormatSupport.isWordDocument(name, type)
+
+    /**
      * Check if document is a PDF
      */
-    fun isPdf(): Boolean = type == "application/pdf" || getFileExtension() == "pdf"
+    fun isPdf(): Boolean = !isWord() && (type == "application/pdf" || getFileExtension() == "pdf")
 
     /**
      * Check if document is an image

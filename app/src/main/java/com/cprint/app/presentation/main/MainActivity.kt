@@ -277,9 +277,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Intent.ACTION_VIEW -> {
-                intent.data?.let { uri ->
-                    handleSelectedDocument(uri, DocumentSource.OPEN_WITH)
-                }
+                val uri = intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                uri?.let { handleSelectedDocument(it, DocumentSource.OPEN_WITH) }
             }
             Intent.ACTION_SEND -> {
                 val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -287,7 +286,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
+                } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
                 uri?.let { handleSelectedDocument(it, DocumentSource.SHARE) }
             }
         }

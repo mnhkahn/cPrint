@@ -85,4 +85,20 @@ class ImportedDocumentStoreTest {
         } finally { preview.close(); print.close(); source.delete() }
     }
 
+    @Test fun `importBytes stores converted Word PDF durably and respects leases`() {
+        val source = Uri.parse("content://com.tencent.mm.external.fileprovider/Download/合同.docx")
+        val pdfBytes = "%PDF-1.4\nconverted-word".toByteArray()
+        val store = ImportedDocumentStore(context)
+        val saved = store.importBytes(source, pdfBytes)
+        assertTrue(store.isImported(saved))
+        assertArrayEquals(pdfBytes, context.contentResolver.openInputStream(saved)!!.use { it.readBytes() })
+        val lease = ImportedDocumentStore.retain(saved.toString())
+        try {
+            assertEquals(0, store.clearUnused())
+        } finally {
+            lease.close()
+        }
+        assertEquals(1, store.clearUnused())
+    }
+
 }

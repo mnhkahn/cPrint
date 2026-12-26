@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.cprint.app.data.local.RecentDocumentDao
 import com.cprint.app.docrender.DocxToPdf
+import com.cprint.app.docrender.WordFormatSupport
 import com.cprint.app.data.model.entity.RecentDocumentEntity
 import com.cprint.app.domain.model.RecentDocument
 import com.cprint.app.domain.repository.DocumentInfo
@@ -40,7 +41,7 @@ class DocumentRepositoryImpl @Inject constructor(
         "image/gif",
         "image/bmp",
         "image/webp"
-    )
+    ) + WordFormatSupport.SUPPORTED_MIME_TYPES
 
     override fun getRecentDocuments(): Flow<List<RecentDocument>> {
         return recentDocumentDao.getAllDocuments().map { entities ->
@@ -83,19 +84,23 @@ class DocumentRepositoryImpl @Inject constructor(
                 return@withContext Result.success(saved.toDomainModel())
             }
             val info = getDocumentInfo(uri).getOrThrow()
-            var savedUri = if (store.hasPersistentReadAccess(uri)) uri else store.import(uri)
+            var savedUri: Uri
             var type = info.type
-            // Word documents are converted to PDF once at import, so preview,
-            // page ranges and printing all flow through the PDF pipeline.
+            // Word-series documents (.docx/.doc/.docm/.dotx/.rtf/.odt) are converted
+            // to PDF once at import and stored durably in ImportedDocumentStore so
+            // viewing, page ranges, recent reopening, and USB printing all share one pipeline.
             if (isWordDocument(info.name, type)) {
-                savedUri = convertWordToPdf(savedUri, info.name)
+                val pdfBytes = convertWordToPdfBytes(uri, info.name)
+                savedUri = store.importBytes(uri, pdfBytes)
                 type = "application/pdf"
+            } else {
+                savedUri = if (store.hasPersistentReadAccess(uri)) uri else store.import(uri)
             }
             val previous = existing ?: recentDocumentDao.getDocumentByUri(savedUri.toString())
             val pages = if (type == "application/pdf") getPdfPageCount(savedUri).getOrThrow() else 1
             val document = RecentDocumentEntity(
                 id = previous?.id ?: UUID.randomUUID().toString(),
-                name = info.name.removeSuffix(".docx").removeSuffix(".doc") + ".pdf",
+                name = info.name,
                 uri = savedUri.toString(),
                 type = type,
                 size = context.contentResolver.openFileDescriptor(savedUri, "r")!!.use { it.statSize },
@@ -114,31 +119,58 @@ class DocumentRepositoryImpl @Inject constructor(
     }
 
     private fun isWordDocument(name: String, type: String): Boolean =
-        type in setOf(
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/msword"
-        ) || name.endsWith(".docx", true)
+        WordFormatSupport.isWordDocument(name, type)
 
-    private fun convertWordToPdf(source: Uri, name: String): Uri {
-        val target = File(context.cacheDir, "converted_${System.currentTimeMillis()}_${name.removeSuffix(".docx").removeSuffix(".doc").takeLast(60)}.pdf")
-        context.contentResolver.openInputStream(source)?.use { input ->
-            DocxToPdf.convertToFile(input, target)
-        } ?: throw IllegalStateException("无法读取 Word 文档")
-        return Uri.fromFile(target)
+    private fun convertWordToPdfBytes(source: Uri, name: String): ByteArray {
+        val stream = if (source.scheme == "file") {
+            val path = source.path ?: throw IllegalStateException("无法读取 Word 文档路径")
+            File(path).inputStream()
+        } else {
+            context.contentResolver.openInputStream(source)
+                ?: throw IllegalStateException("无法读取 Word 文档")
+        }
+        return stream.use { input ->
+            DocxToPdf.convert(input, fileName = name)
+        }
     }
 
     override suspend fun getDocumentInfo(uri: Uri): Result<DocumentInfo> {
         return withContext(Dispatchers.IO) {
             try {
+                if (uri.scheme == "file") {
+                    val path = uri.path ?: return@withContext Result.failure(IllegalArgumentException("无效的文件路径"))
+                    val file = File(path)
+                    if (!file.exists()) {
+                        return@withContext Result.failure(java.io.FileNotFoundException("找不到文件：${file.name}"))
+                    }
+                    val type = inferMimeType(file.name, null)
+                    return@withContext Result.success(
+                        DocumentInfo(
+                            name = file.name,
+                            uri = uri.toString(),
+                            type = type,
+                            size = file.length()
+                        )
+                    )
+                }
+
                 val cursor = context.contentResolver.query(uri, null, null, null, null)
                 cursor?.use {
                     if (it.moveToFirst()) {
                         val nameIndex = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                         val sizeIndex = it.getColumnIndex(android.provider.OpenableColumns.SIZE)
 
-                        val name = if (nameIndex >= 0) it.getString(nameIndex) else "Unknown"
+                        val rawName = if (nameIndex >= 0) it.getString(nameIndex) else null
+                        val name = rawName?.takeIf { n -> n.isNotBlank() }
+                            ?: uri.lastPathSegment?.substringAfterLast('/')
+                            ?: "Unknown"
                         val size = if (sizeIndex >= 0) it.getLong(sizeIndex) else 0L
-                        val type = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                        val rawType = context.contentResolver.getType(uri)
+                        val type = if (rawType == null || rawType == "application/octet-stream") {
+                            inferMimeType(name, rawType)
+                        } else {
+                            rawType
+                        }
 
                         Result.success(
                             DocumentInfo(
@@ -151,10 +183,37 @@ class DocumentRepositoryImpl @Inject constructor(
                     } else {
                         Result.failure(IllegalArgumentException("Cannot read document info"))
                     }
-                } ?: Result.failure(IllegalArgumentException("Cannot query document"))
+                } ?: run {
+                    val fallbackName = uri.lastPathSegment?.substringAfterLast('/') ?: "Unknown"
+                    val rawType = context.contentResolver.getType(uri)
+                    val type = inferMimeType(fallbackName, rawType)
+                    Result.success(
+                        DocumentInfo(
+                            name = fallbackName,
+                            uri = uri.toString(),
+                            type = type,
+                            size = 0L
+                        )
+                    )
+                }
             } catch (e: Exception) {
                 Result.failure(e)
             }
+        }
+    }
+
+    private fun inferMimeType(fileName: String?, fallbackMime: String?): String {
+        if (WordFormatSupport.isWordExtension(fileName)) {
+            return WordFormatSupport.canonicalMimeType(fileName, fallbackMime)
+        }
+        return when (WordFormatSupport.extensionOf(fileName)) {
+            "pdf" -> "application/pdf"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "bmp" -> "image/bmp"
+            "webp" -> "image/webp"
+            else -> fallbackMime ?: "application/octet-stream"
         }
     }
 

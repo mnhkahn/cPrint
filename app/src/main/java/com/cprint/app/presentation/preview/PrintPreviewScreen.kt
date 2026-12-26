@@ -3,51 +3,63 @@
 package com.cprint.app.presentation.preview
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,15 +72,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -89,7 +101,9 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
- * Print Preview Screen composable
+ * Clean full-screen document reader with on-demand print options sheet.
+ * Opens Word-series (converted to PDF), PDF, and image files for distraction-free viewing,
+ * and opens print settings only when the user taps "Print".
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,20 +119,30 @@ fun PrintPreviewScreen(
     val isPrinting by viewModel.isPrinting.collectAsState()
     val printProgress by viewModel.printProgress.collectAsState()
     val printStatusMessage by viewModel.printStatusMessage.collectAsState()
-    val documentUri = (uiState as? PrintPreviewUiState.Success)?.documentUri
+
+    val successState = uiState as? PrintPreviewUiState.Success
+    val documentUri = successState?.documentUri
     val pageIndexes = pages.indexes
-    val pagerState = key(documentUri, pageIndexes) {
-        rememberPagerState(
-            initialPage = pages.currentPage?.let(pageIndexes::indexOf)?.coerceAtLeast(0) ?: 0,
-            pageCount = { pageIndexes.size }
+    val listState = key(documentUri, pageIndexes) {
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = pages.currentPage?.let(pageIndexes::indexOf)?.coerceAtLeast(0) ?: 0
         )
     }
-    val currentPage = pageIndexes.getOrNull(pagerState.currentPage)
+    var visiblePosition by remember(documentUri, pageIndexes) {
+        mutableStateOf(pages.currentPage?.let(pageIndexes::indexOf)?.coerceAtLeast(0) ?: 0)
+    }
+    val currentPage = pageIndexes.getOrNull(visiblePosition)
     val scope = rememberCoroutineScope()
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { position ->
+
+    var showPrintSheet by remember { mutableStateOf(false) }
+    var zoomScale by remember(documentUri) { mutableFloatStateOf(1f) }
+    var panOffset by remember(documentUri) { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(listState, pageIndexes) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+            visiblePosition = index.coerceIn(0, (pageIndexes.size - 1).coerceAtLeast(0))
             if (viewModel.previewPages.value.indexes == pageIndexes) {
-                pageIndexes.getOrNull(position)?.let(viewModel::goToPage)
+                pageIndexes.getOrNull(visiblePosition)?.let(viewModel::goToPage)
             }
         }
     }
@@ -126,13 +150,32 @@ fun PrintPreviewScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.print_preview)) },
+                title = {
+                    Text(
+                        text = successState?.documentName ?: stringResource(R.string.document_viewer),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.back)
                         )
+                    }
+                },
+                actions = {
+                    if (zoomScale > 1.05f) {
+                        TextButton(onClick = {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        }) {
+                            Text(
+                                text = "${(zoomScale * 100).toInt()}%",
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -143,18 +186,20 @@ fun PrintPreviewScreen(
             )
         },
         bottomBar = {
-            PreviewBottomBar(
-                position = pagerState.currentPage,
+            ViewerBottomBar(
+                position = visiblePosition,
                 previewPageCount = pageIndexes.size,
                 selectedDocumentPage = currentPage?.takeIf { printSettings.pageRange != null },
                 onPreviousPage = {
-                    scope.launch { pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0)) }
+                    val target = (visiblePosition - 1).coerceAtLeast(0)
+                    scope.launch { listState.animateScrollToItem(target) }
                 },
                 onNextPage = {
-                    scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(pageIndexes.lastIndex)) }
+                    val target = (visiblePosition + 1).coerceAtMost((pageIndexes.size - 1).coerceAtLeast(0))
+                    scope.launch { listState.animateScrollToItem(target) }
                 },
-                onPrintClick = onPrintClick,
-                canPrint = uiState is PrintPreviewUiState.Success && pageIndexes.isNotEmpty() && !isPrinting
+                onOpenPrintOptions = { showPrintSheet = true },
+                canPrint = successState != null && pageIndexes.isNotEmpty() && !isPrinting
             )
         }
     ) { paddingValues ->
@@ -162,32 +207,54 @@ fun PrintPreviewScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             when (val state = uiState) {
                 is PrintPreviewUiState.Loading -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center)
-                    )
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "正在加载文档...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 is PrintPreviewUiState.Error -> {
                     ErrorView(message = state.message, onSelectDocument = onSelectDocument)
                 }
                 is PrintPreviewUiState.Success -> {
-                    PreviewContent(
-                        documentUri = state.documentUri,
-                        totalPages = pages.documentPageCount,
-                        pageIndexes = pageIndexes,
-                        pagerState = pagerState,
-                        currentPage = currentPage,
-                        onPageCountReady = { viewModel.updatePageCount(it) },
-                        printSettings = printSettings,
-                        onPrintPageRangeChange = viewModel::updatePrintPageRange,
-                        onSettingsChange = { viewModel.updatePrintSettings(it) }
-                    )
+                    if (state.documentType.startsWith("image/")) {
+                        ImageDocumentViewer(
+                            documentUri = state.documentUri,
+                            zoomScale = zoomScale,
+                            panOffset = panOffset,
+                            onTransformChange = { newScale, newOffset ->
+                                zoomScale = newScale
+                                panOffset = newOffset
+                            }
+                        )
+                    } else {
+                        PdfDocumentReader(
+                            documentUri = state.documentUri,
+                            pageIndexes = pageIndexes,
+                            listState = listState,
+                            onPageCountReady = { viewModel.updatePageCount(it) },
+                            zoomScale = zoomScale,
+                            panOffset = panOffset,
+                            onTransformChange = { newScale, newOffset ->
+                                zoomScale = newScale
+                                panOffset = newOffset
+                            }
+                        )
+                    }
                 }
             }
 
-            // Printing Progress Dialog
             if (isPrinting) {
                 PrintingProgressDialog(
                     progress = printProgress,
@@ -197,70 +264,48 @@ fun PrintPreviewScreen(
             }
         }
     }
-}
 
-@Composable
-private fun PreviewContent(
-    documentUri: String,
-    totalPages: Int,
-    pageIndexes: List<Int>,
-    pagerState: PagerState,
-    currentPage: Int?,
-    onPageCountReady: (Int) -> Unit,
-    printSettings: PrintSettings,
-    onPrintPageRangeChange: (PageRange?) -> Unit,
-    onSettingsChange: (PrintSettings) -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxSize()
-    ) {
-        // Page preview area
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(16.dp)
+    if (showPrintSheet && successState != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPrintSheet = false },
+            sheetState = sheetState
         ) {
-            PdfPageViewer(
-                documentUri = documentUri,
-                pageIndexes = pageIndexes,
-                pagerState = pagerState,
-                onPageCountReady = onPageCountReady,
-                paperSize = printSettings.paperSize,
-                orientation = printSettings.orientation
+            PrintOptionsSheetContent(
+                documentName = successState.documentName,
+                settings = printSettings,
+                currentPage = currentPage,
+                totalPages = pages.documentPageCount,
+                onPrintPageRangeChange = viewModel::updatePrintPageRange,
+                onSettingsChange = viewModel::updatePrintSettings,
+                onConfirmPrint = {
+                    showPrintSheet = false
+                    onPrintClick()
+                }
             )
         }
-
-        // Settings panel
-        SettingsPanel(
-            settings = printSettings,
-            currentPage = currentPage,
-            totalPages = totalPages,
-            onPrintPageRangeChange = onPrintPageRangeChange,
-            onSettingsChange = onSettingsChange
-        )
     }
 }
 
 @Composable
-private fun PdfPageViewer(
+private fun PdfDocumentReader(
     documentUri: String,
     pageIndexes: List<Int>,
-    pagerState: PagerState,
+    listState: LazyListState,
     onPageCountReady: (Int) -> Unit,
-    paperSize: PaperSize,
-    orientation: Orientation
+    zoomScale: Float,
+    panOffset: Offset,
+    onTransformChange: (Float, Offset) -> Unit
 ) {
     val context = LocalContext.current
     var retryCount by remember(documentUri) { mutableStateOf(0) }
     var document by remember(documentUri, retryCount) { mutableStateOf<PdfPreviewDocument?>(null) }
     var loadError by remember(documentUri, retryCount) { mutableStateOf<String?>(null) }
+
     LaunchedEffect(documentUri, retryCount) {
         var openedDocument: PdfPreviewDocument? = null
         try {
             withContext(Dispatchers.IO) {
-                // Keep ownership even if this effect is cancelled before IO returns.
                 openedDocument = PdfPreviewDocument.open(context, Uri.parse(documentUri))
             }
             document = openedDocument
@@ -276,50 +321,87 @@ private fun PdfPageViewer(
         }
     }
 
-    val aspectRatio = if (orientation == Orientation.LANDSCAPE) {
-        paperSize.heightMm / paperSize.widthMm
-    } else {
-        paperSize.widthMm / paperSize.heightMm
-    }
     BoxWithConstraints(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
     ) {
-        // Fit the entire sheet within both bounds without changing its shape.
-        val paperWidth = minOf(maxWidth, maxHeight * aspectRatio)
-        Card(
-            modifier = Modifier.size(width = paperWidth, height = paperWidth / aspectRatio),
-            shape = RectangleShape,
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-        ) {
-            val loadedDocument = document
-            if (loadError != null) {
+        val maxPanX = (constraints.maxWidth * (zoomScale - 1f) / 2f).coerceAtLeast(0f)
+        val maxPanY = (constraints.maxHeight * (zoomScale - 1f) / 2f).coerceAtLeast(0f)
+        val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+            val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+            val nextOffset = if (nextScale <= 1.01f) {
+                Offset.Zero
+            } else {
+                val limitX = (constraints.maxWidth * (nextScale - 1f) / 2f).coerceAtLeast(0f)
+                val limitY = (constraints.maxHeight * (nextScale - 1f) / 2f).coerceAtLeast(0f)
+                Offset(
+                    x = (panOffset.x + panChange.x).coerceIn(-limitX, limitX),
+                    y = (panOffset.y + panChange.y).coerceIn(-limitY, limitY)
+                )
+            }
+            onTransformChange(nextScale, nextOffset)
+        }
+
+        val loadedDocument = document
+        when {
+            loadError != null -> {
                 PreviewLoadError(message = loadError!!, onRetry = { retryCount++ })
-            } else if (loadedDocument != null && pageIndexes.isEmpty()) {
+            }
+            loadedDocument != null && pageIndexes.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(stringResource(R.string.print_pages_invalid))
                 }
-            } else if (loadedDocument != null) {
-                // A range change replaces both the pager state and its cached items.
-                key(pagerState) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize()
-                    ) { position ->
-                        pageIndexes.getOrNull(position)?.let { pageNumber ->
-                            PdfPageImage(
-                                document = loadedDocument,
-                                pageNumber = pageNumber
-                            )
+            }
+            loadedDocument != null -> {
+                val zoomModifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(zoomScale) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (zoomScale > 1.1f) {
+                                    onTransformChange(1f, Offset.Zero)
+                                } else {
+                                    onTransformChange(2f, Offset.Zero)
+                                }
+                            }
+                        )
+                    }
+                    .let { mod ->
+                        // Only attach transformable pan interception when zoomed, or let pinch work smoothly
+                        if (zoomScale > 1.01f) {
+                            mod.transformable(state = transformState)
+                        } else {
+                            mod.transformable(state = transformState, canPan = { false })
                         }
                     }
-                }
-            } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+                    .graphicsLayer {
+                        scaleX = zoomScale
+                        scaleY = zoomScale
+                        translationX = panOffset.x.coerceIn(-maxPanX, maxPanX)
+                        translationY = panOffset.y.coerceIn(-maxPanY, maxPanY)
+                    }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = zoomModifier,
+                    userScrollEnabled = zoomScale <= 1.05f,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    itemsIndexed(
+                        items = pageIndexes,
+                        key = { idx, pageNo -> "${documentUri}_${idx}_$pageNo" }
+                    ) { _, pageNumber ->
+                        PdfPageSheet(
+                            document = loadedDocument,
+                            pageNumber = pageNumber
+                        )
+                    }
+                }
+            }
+            else -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             }
@@ -328,15 +410,13 @@ private fun PdfPageViewer(
 }
 
 @Composable
-private fun PdfPageImage(
+private fun PdfPageSheet(
     document: PdfPreviewDocument,
     pageNumber: Int
 ) {
     var retryCount by remember(document, pageNumber) { mutableStateOf(0) }
     var bitmap by remember(document, pageNumber, retryCount) { mutableStateOf<Bitmap?>(null) }
     var renderError by remember(document, pageNumber, retryCount) { mutableStateOf(false) }
-    var scale by remember(document, pageNumber) { mutableFloatStateOf(1f) }
-    var offset by remember(document, pageNumber) { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(document, pageNumber, retryCount) {
         try {
@@ -349,42 +429,124 @@ private fun PdfPageImage(
         }
     }
 
-    Box(
+    val aspectRatio = bitmap?.let { bmp ->
+        if (bmp.height > 0) bmp.width.toFloat() / bmp.height.toFloat() else 595f / 842f
+    } ?: (595f / 842f)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatio.coerceIn(0.4f, 2.5f)),
+        shape = RectangleShape,
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                renderError -> PreviewLoadError(
+                    message = "第 ${pageNumber + 1} 页加载失败，请重试。",
+                    onRetry = {
+                        renderError = false
+                        retryCount++
+                    }
+                )
+                bitmap == null -> CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                else -> Image(
+                    bitmap = bitmap!!.asImageBitmap(),
+                    contentDescription = "Page ${pageNumber + 1}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageDocumentViewer(
+    documentUri: String,
+    zoomScale: Float,
+    panOffset: Offset,
+    onTransformChange: (Float, Offset) -> Unit
+) {
+    val context = LocalContext.current
+    var bitmap by remember(documentUri) { mutableStateOf<Bitmap?>(null) }
+    var loadError by remember(documentUri) { mutableStateOf<String?>(null) }
+    var retryCount by remember(documentUri) { mutableStateOf(0) }
+
+    LaunchedEffect(documentUri, retryCount) {
+        try {
+            bitmap = withContext(Dispatchers.IO) {
+                val uri = Uri.parse(documentUri)
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("无法读取图片文件")
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 2048 || bounds.outHeight / (sample * 2) >= 2048) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?: throw IllegalArgumentException("无法解析图片文件")
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            loadError = previewErrorMessage(error)
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .clipToBounds()
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 5f)
-                    offset = if (scale == 1f) {
-                        Offset.Zero
-                    } else {
-                        Offset(
-                            x = (offset.x + pan.x).coerceIn(-1000f, 1000f),
-                            y = (offset.y + pan.y).coerceIn(-1000f, 1000f)
-                        )
-                    }
-                }
-            },
+            .padding(12.dp)
+            .clipToBounds(),
         contentAlignment = Alignment.Center
     ) {
-        if (renderError) {
-            PreviewLoadError(message = "这一页预览失败，请重试。", onRetry = { retryCount++ })
-        } else if (bitmap == null) {
-            CircularProgressIndicator()
+        val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+            val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+            val nextOffset = if (nextScale <= 1.01f) {
+                Offset.Zero
+            } else {
+                val limitX = (constraints.maxWidth * (nextScale - 1f) / 2f).coerceAtLeast(0f)
+                val limitY = (constraints.maxHeight * (nextScale - 1f) / 2f).coerceAtLeast(0f)
+                Offset(
+                    x = (panOffset.x + panChange.x).coerceIn(-limitX, limitX),
+                    y = (panOffset.y + panChange.y).coerceIn(-limitY, limitY)
+                )
+            }
+            onTransformChange(nextScale, nextOffset)
         }
-        bitmap?.let { bmp ->
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = "Page ${pageNumber + 1}",
+
+        when {
+            loadError != null -> PreviewLoadError(message = loadError!!, onRetry = {
+                loadError = null
+                retryCount++
+            })
+            bitmap == null -> CircularProgressIndicator()
+            else -> Image(
+                bitmap = bitmap!!.asImageBitmap(),
+                contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(zoomScale) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (zoomScale > 1.1f) onTransformChange(1f, Offset.Zero)
+                                else onTransformChange(2f, Offset.Zero)
+                            }
+                        )
+                    }
+                    .transformable(state = transformState)
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
+                        scaleX = zoomScale
+                        scaleY = zoomScale
+                        translationX = panOffset.x
+                        translationY = panOffset.y
                     }
             )
         }
@@ -394,7 +556,9 @@ private fun PdfPageImage(
 @Composable
 private fun PreviewLoadError(message: String, onRetry: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -404,121 +568,155 @@ private fun PreviewLoadError(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun SettingsPanel(
+private fun PrintOptionsSheetContent(
+    documentName: String,
     settings: PrintSettings,
     currentPage: Int?,
     totalPages: Int,
     onPrintPageRangeChange: (PageRange?) -> Unit,
-    onSettingsChange: (PrintSettings) -> Unit
+    onSettingsChange: (PrintSettings) -> Unit,
+    onConfirmPrint: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            PrintPageRangeSelector(
-                selected = settings.pageRange,
-                currentPage = currentPage?.plus(1),
-                totalPages = totalPages,
-                onSelected = onPrintPageRangeChange
-            )
+        Text(
+            text = stringResource(R.string.print_options),
+            style = MaterialTheme.typography.titleMedium
+        )
+        Text(
+            text = documentName,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
 
-            // Copies
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(stringResource(R.string.copies))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            if (settings.copies > 1) {
-                                onSettingsChange(settings.copy(copies = settings.copies - 1))
-                            }
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(8.dp))
+
+        PrintPageRangeSelector(
+            selected = settings.pageRange,
+            currentPage = currentPage?.plus(1),
+            totalPages = totalPages,
+            onSelected = onPrintPageRangeChange
+        )
+
+        // Copies
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.copies))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        if (settings.copies > 1) {
+                            onSettingsChange(settings.copy(copies = settings.copies - 1))
                         }
-                    ) {
-                        Text("-")
                     }
-                    Text(
-                        text = settings.copies.toString(),
-                        modifier = Modifier.width(32.dp),
-                        textAlign = TextAlign.Center
-                    )
-                    IconButton(
-                        onClick = {
-                            if (settings.copies < 99) {
-                                onSettingsChange(settings.copy(copies = settings.copies + 1))
-                            }
+                ) {
+                    Text("-")
+                }
+                Text(
+                    text = settings.copies.toString(),
+                    modifier = Modifier.width(32.dp),
+                    textAlign = TextAlign.Center
+                )
+                IconButton(
+                    onClick = {
+                        if (settings.copies < 99) {
+                            onSettingsChange(settings.copy(copies = settings.copies + 1))
                         }
-                    ) {
-                        Text("+")
                     }
+                ) {
+                    Text("+")
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Paper size
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(stringResource(R.string.paper_size))
-                DropdownSelector(
-                    options = PaperSize.entries,
-                    selected = settings.paperSize,
-                    optionLabel = { it.name },
-                    onSelected = { onSettingsChange(settings.copy(paperSize = it)) }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(stringResource(R.string.orientation))
-                DropdownSelector(
-                    options = Orientation.entries,
-                    selected = settings.orientation,
-                    optionLabel = {
-                        stringResource(
-                            when (it) {
-                                Orientation.PORTRAIT -> R.string.portrait
-                                Orientation.LANDSCAPE -> R.string.landscape
-                            }
-                        )
-                    },
-                    onSelected = { onSettingsChange(settings.copy(orientation = it)) }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Color mode
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(stringResource(R.string.color_mode))
-                DropdownSelector(
-                    options = ColorMode.entries,
-                    selected = settings.colorMode,
-                    optionLabel = { it.name },
-                    onSelected = { onSettingsChange(settings.copy(colorMode = it)) }
-                )
-            }
         }
+
+        // Paper size
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.paper_size))
+            DropdownSelector(
+                options = PaperSize.entries,
+                selected = settings.paperSize,
+                optionLabel = { it.name },
+                onSelected = { onSettingsChange(settings.copy(paperSize = it)) }
+            )
+        }
+
+        // Orientation
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.orientation))
+            DropdownSelector(
+                options = Orientation.entries,
+                selected = settings.orientation,
+                optionLabel = {
+                    stringResource(
+                        when (it) {
+                            Orientation.PORTRAIT -> R.string.portrait
+                            Orientation.LANDSCAPE -> R.string.landscape
+                        }
+                    )
+                },
+                onSelected = { onSettingsChange(settings.copy(orientation = it)) }
+            )
+        }
+
+        // Color mode
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.color_mode))
+            DropdownSelector(
+                options = ColorMode.entries,
+                selected = settings.colorMode,
+                optionLabel = {
+                    stringResource(
+                        when (it) {
+                            ColorMode.COLOR -> R.string.color
+                            ColorMode.GRAYSCALE -> R.string.grayscale
+                            ColorMode.BLACK_WHITE -> R.string.black_white
+                        }
+                    )
+                },
+                onSelected = { onSettingsChange(settings.copy(colorMode = it)) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Button(
+            onClick = onConfirmPrint,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(
+                imageVector = Icons.Default.Print,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.start_print))
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -591,11 +789,15 @@ private fun PrintPageRangeSelector(
                     onValueChange = { input = it },
                     label = { Text(stringResource(R.string.print_pages_bounds, totalPages)) },
                     supportingText = {
-                        Text(stringResource(if (input.isNotBlank() && range == null) {
-                            R.string.print_pages_invalid
-                        } else {
-                            R.string.page_range_hint
-                        }))
+                        Text(
+                            stringResource(
+                                if (input.isNotBlank() && range == null) {
+                                    R.string.print_pages_invalid
+                                } else {
+                                    R.string.page_range_hint
+                                }
+                            )
+                        )
                     },
                     isError = input.isNotBlank() && range == null,
                     singleLine = true
@@ -642,27 +844,28 @@ private fun <T> DropdownSelector(
 }
 
 @Composable
-private fun PreviewBottomBar(
+private fun ViewerBottomBar(
     position: Int,
     previewPageCount: Int,
     selectedDocumentPage: Int?,
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
-    onPrintClick: () -> Unit,
+    onOpenPrintOptions: () -> Unit,
     canPrint: Boolean
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(0.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Page navigation
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = onPreviousPage,
@@ -678,11 +881,15 @@ private fun PreviewBottomBar(
                     modifier = Modifier.padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(if (previewPageCount == 0) "–" else "${position + 1} / $previewPageCount")
+                    Text(
+                        text = if (previewPageCount == 0) "–" else "${position + 1} / $previewPageCount",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     if (selectedDocumentPage != null) {
                         Text(
                             text = stringResource(R.string.print_pages_selection, (selectedDocumentPage + 1).toString()),
-                            style = MaterialTheme.typography.labelSmall
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -698,9 +905,8 @@ private fun PreviewBottomBar(
                 }
             }
 
-            // Print button
             Button(
-                onClick = onPrintClick,
+                onClick = onOpenPrintOptions,
                 enabled = canPrint
             ) {
                 Icon(
@@ -774,7 +980,6 @@ private fun PrintingProgressDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Progress indicator
                 CircularProgressIndicator(
                     progress = { progress / 100f },
                     modifier = Modifier.size(64.dp)

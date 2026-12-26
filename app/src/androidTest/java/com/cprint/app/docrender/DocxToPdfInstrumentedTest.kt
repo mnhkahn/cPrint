@@ -45,9 +45,19 @@ class DocxToPdfInstrumentedTest {
 
     @Test fun manyParagraphsPaginate() {
         val paragraphs = (1..120).joinToString("") { n ->
-            "<w:p><w:r><w:t>paragraph $n with a reasonably long line of body content that wraps across the page width during layout.</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>第 $n 段：这是一段较长的中文正文内容，用来验证多段落和中文长句在 A4 页面宽度下可以自动换行并分页。</w:t></w:r></w:p>"
         }
         val pdf = DocxToPdf.convert(ByteArrayInputStream(docx(paragraphs)))
         assertEquals("%PDF", String(pdf, 0, 4, Charsets.US_ASCII))
+    }
+
+    @Test fun rendersRtfAndHtmlToPdf() {
+        val rtf = """{\rtf1\ansi\ansicpg936\b Hello\b0\par World}""".toByteArray(Charsets.US_ASCII)
+        val rtfPdf = DocxToPdf.convert(ByteArrayInputStream(rtf), "sample.rtf")
+        assertEquals("%PDF", String(rtfPdf, 0, 4, Charsets.US_ASCII))
+
+        val html = "<html><body><h1>标题</h1><p>内容</p></body></html>".toByteArray(Charsets.UTF_8)
+        val htmlPdf = DocxToPdf.convert(ByteArrayInputStream(html), "export.doc")
+        assertEquals("%PDF", String(htmlPdf, 0, 4, Charsets.US_ASCII))
     }
 }

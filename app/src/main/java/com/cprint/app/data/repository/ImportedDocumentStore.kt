@@ -29,14 +29,38 @@ internal class ImportedDocumentStore(private val context: Context, private val l
     fun isImported(uri: Uri): Boolean = uri.authority == "${context.packageName}.fileprovider" &&
         uri.path?.startsWith("/internal_files/imported-documents/") == true
 
-    private fun destination(source: Uri): File {
-        val key = MessageDigest.getInstance("SHA-256").digest(source.toString().toByteArray())
+    private fun destination(source: Uri, keySuffix: String = ""): File {
+        val key = MessageDigest.getInstance("SHA-256").digest((source.toString() + keySuffix).toByteArray())
             .joinToString("") { "%02x".format(it) }
         return File(context.filesDir, "imported-documents/$key")
     }
 
-    fun storedUri(source: Uri): Uri = FileProvider.getUriForFile(context,
-        "${context.packageName}.fileprovider", destination(source))
+    fun storedUri(source: Uri, keySuffix: String = ""): Uri = FileProvider.getUriForFile(context,
+        "${context.packageName}.fileprovider", destination(source, keySuffix))
+
+    fun importBytes(source: Uri, bytes: ByteArray, keySuffix: String = ":rendered.pdf"): Uri = synchronized(importLock) {
+        directory.listFiles()?.filter { it.name.endsWith(".tmp") }?.forEach { it.delete() }
+        val target = destination(source, keySuffix)
+        check(target.parentFile!!.isDirectory || target.parentFile!!.mkdirs()) { "无法创建文档存储目录" }
+        val targetUri = storedUri(source, keySuffix).toString()
+        val available = synchronized(lock) {
+            check(!leases.containsKey(targetUri)) { "此文档正在使用，请稍后重新导入" }
+            limitBytes - files().filter { it != target }.sumOf { it.length() }
+        }
+        check(bytes.isNotEmpty()) { "转换后的文档为空，请重新选择" }
+        check(bytes.size <= available) { "分享文件副本空间不足，请到设置中清理副本（上限 200 MB）" }
+        val temporary = File.createTempFile("import-", ".tmp", target.parentFile)
+        try {
+            temporary.writeBytes(bytes)
+            synchronized(lock) {
+                check(!leases.containsKey(targetUri)) { "此文档正在使用，请稍后重新导入" }
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            }
+            storedUri(source, keySuffix)
+        } finally {
+            temporary.delete()
+        }
+    }
 
     fun import(source: Uri): Uri = synchronized(importLock) {
         // The import lock guarantees these are leftovers from interrupted imports.
